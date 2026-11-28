@@ -390,7 +390,7 @@
     '.muse-attach-btn:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}',
     '.muse-attach-btn[aria-expanded="true"]{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.26)}',
     '.muse-attach-btn svg{width:16px;height:16px;display:block}',
-    '.muse-attach-btn .muse-attach-caret{width:10px;height:10px;margin-left:3px;margin-right:-2px;opacity:.6}',
+    '.muse-attach-btn .muse-attach-caret{position:absolute;right:4px;bottom:4px;width:8px;height:8px;margin:0;opacity:.6;pointer-events:none}',
     // When no "+" exists on the page (new layout) Flow still needs an entry
     // point: the same pill, same style, sitting before the mic / send button.
     '.muse-attach-btn.is-own-slot{margin-right:6px}',
@@ -405,8 +405,8 @@
     '.muse-menu-item[aria-disabled="true"]:hover{background:none}',
     '.muse-menu-ico{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;color:#e6e6ea}',
     '.muse-menu-ico svg{width:15px;height:15px}',
-    '.muse-menu-item .ti{font-weight:600;font-size:13.5px;display:block}',
-    '.muse-menu-item .de{color:rgba(242,247,255,.53);font-size:12px;margin-top:1px;display:block}',
+    '.muse-menu-item .ti{font-weight:600;font-size:14px;display:block}',
+    '.muse-menu-item .de{color:rgba(242,247,255,.53);font-size:12.5px;margin-top:1px;display:block}',
     '.muse-menu-item .chev{margin-left:auto;flex:0 0 auto;width:14px;height:14px;color:rgba(242,247,255,.53)}',
     '.muse-menu-item .chev svg{width:14px;height:14px;display:block}',
     '.muse-menu-item .kbd{margin-left:auto;font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(242,247,255,.53);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:3px 6px}',
