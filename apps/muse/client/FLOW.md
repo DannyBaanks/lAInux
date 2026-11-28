@@ -39,23 +39,34 @@ el del clip, y **todo** vive dentro de su menú:
   `Attach file`, `Anexar`, `Subir`, `Upload`, `Pièce jointe`, `Datei
   hinzufügen`, `Allega`, `附件`, `添加`). Nunca se adivina por la forma del SVG.
 
-## Paleta: negros y grises de Muse
+## Paleta: los tokens reales de muse.ai
 
-Sin acento de color. Los tokens son los del compositor de muse.ai:
+Nada de colores inventados. Estos valores salen del CSS publicado por muse.ai
+(`/_next/static/immutable/chunks/*.css`, tema `.dark`), no de estimaciones:
 
-| Uso | Color |
-|---|---|
-| Fondo de panel | `#121218` |
-| Hover / superficie | `#1c1c24`, `#1e1e26` |
-| Bordes | `#26262e`, `#2c2c36` |
-| Texto | `#f2f2f5` |
-| Texto secundario | `#9a9aa5` |
-| Foco | `rgba(255,255,255,.55)` |
-| Error (único color) | `#ff6b6b` |
+| Token de Muse | Valor | Uso aquí |
+|---|---|---|
+| `--bg-primary` (dark) | `#181819` | fondo de la app (referencia) |
+| `--bg-secondary` (dark) | `#28292b` | panel de chat (referencia) |
+| `--ai-gray-1100` | `#111112` | el gris más oscuro de la escala |
+| `--fill-blur-thick` | `#383838cc` | **superficie de nuestros paneles** |
+| `--blur-xl` | `24px` | `backdrop-filter` del panel |
+| `--text-primary` (dark) | `#ffffff` | texto principal |
+| `--text-secondary` (dark) | `#f2f7ff87` (`.53`) | muted base de Muse |
+| `--ai-gray-dark-a650` | `#f1f7ff6e` | escalón intermedio |
+| `--white-a200` | `rgba(255,255,255,.14)` | bordes |
+| `--font-optimistic` | `"Optimistic", system-ui, sans-serif` | tipografía |
 
-El botón "primario" es **blanco** (`#f2f2f5` sobre `#0b0b0f`), no verde. El
-chip de "Flow corriendo" tiene borde izquierdo blanco; solo cambia a rojo
-desaturado cuando hay error.
+**El menú no es `#000`**: usa `--fill-blur-thick` con blur de 24 px, que es la
+superficie que Muse emplea para sus propios diálogos y capas flotantes. Sobre el
+fondo `#181819` compone un `#323232`.
+
+**El texto secundario sube un escalón a `rgba(242,247,255,.7)`.** Muse usa
+`.53` sobre `#181819` (≈2.8:1), aceptable para texto grande pero escaso para los
+12,5 px de nuestras descripciones; con `.7` quedan 6,74:1 sobre el panel.
+El texto principal da 12,82:1.
+
+Único color fuera de la escala de grises: el rojo de error `#ff6b6b`.
 
 ## Rutinas: datos, no código
 

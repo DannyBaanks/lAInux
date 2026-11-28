@@ -65,13 +65,16 @@
     if (!isObject(input)) return { ok: false, errors: ['la rutina no es un objeto'] };
     var str = function (v) { return typeof v === 'string' ? v.trim() : ''; };
     var routine = {
-      id: str(input.id).toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, ''),
+      id: str(input.id),
       monogram: str(input.monogram).slice(0, 3).toUpperCase(),
       title: str(input.title),
       description: str(input.description),
       prompt: str(input.prompt),
       needsTurn: input.needsTurn === true,
     };
+    // Sin id explícito se deriva del título: cualquier caller (el editor, el
+    // daemon o un JSON a mano) obtiene una rutina válida sin inventar ids.
+    routine.id = slugify(routine.id) || slugify(routine.title);
     if (!routine.monogram) routine.monogram = routine.title.slice(0, 2).toUpperCase();
     var v = validateFlows({ routines: [routine] });
     if (!v.ok) return { ok: false, errors: v.errors };
@@ -382,7 +385,7 @@
 
   // ---------- CSS: Muse's palette (blacks and greys), no accent colour ----------
   // Tokens mirror the muse.ai composer: #000000 page, #000000 surface,
-  // rgba(255,255,255,.08) hover, rgba(255,255,255,.12) border, #ffffff text, rgba(242,247,255,.53) muted.
+  // rgba(255,255,255,.08) hover, rgba(255,255,255,.12) border, #ffffff text, rgba(242,247,255,.7) muted.
   var CSS = [
     // The one pill in the composer row (replaces the page's ghost "+").
     '.muse-attach-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.05);color:#e6e6ea;cursor:pointer;flex:0 0 auto;position:relative;transition:background .15s ease,border-color .15s ease}',
@@ -395,7 +398,7 @@
     // point: the same pill, same style, sitting before the mic / send button.
     '.muse-attach-btn.is-own-slot{margin-right:6px}',
     // Primary menu and sub-menus share one surface.
-    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#000000;border:1px solid rgba(255,255,255,.12);border-radius:14px;box-shadow:0 8px 40px rgba(0,0,0,.12);color:#ffffff;font:14px/1.45 optimisticAI,"optimisticAI Fallback",Optimistic,system-ui,sans-serif;overflow-x:hidden;overflow-y:auto;max-height:min(70vh,520px);padding:6px}',
+    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#383838cc;border:1px solid rgba(255,255,255,.14);border-radius:14px;box-shadow:0 8px 40px rgba(0,0,0,.12);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);color:#ffffff;font:14px/1.45 Optimistic,system-ui,sans-serif;overflow-x:hidden;overflow-y:auto;max-height:min(70vh,520px);padding:6px}',
     '.muse-menu.is-sub{width:320px}',
     '.muse-menu.is-editor{width:360px}',
     '.muse-menu-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer;color:#ffffff}',
@@ -406,54 +409,56 @@
     '.muse-menu-ico{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;color:#e6e6ea}',
     '.muse-menu-ico svg{width:15px;height:15px}',
     '.muse-menu-item .ti{font-weight:600;font-size:14px;display:block}',
-    '.muse-menu-item .de{color:rgba(242,247,255,.53);font-size:12.5px;margin-top:1px;display:block}',
-    '.muse-menu-item .chev{margin-left:auto;flex:0 0 auto;width:14px;height:14px;color:rgba(242,247,255,.53)}',
+    // Texto de lectura pequeño: un escalón por encima del muted de Muse (.53),
+    // porque el panel es más claro que el fondo de la app y la letra es chica.
+    '.muse-menu-item .de{color:rgba(242,247,255,.7);font-size:12.5px;margin-top:1px;display:block}',
+    '.muse-menu-item .chev{margin-left:auto;flex:0 0 auto;width:14px;height:14px;color:rgba(242,247,255,.7)}',
     '.muse-menu-item .chev svg{width:14px;height:14px;display:block}',
-    '.muse-menu-item .kbd{margin-left:auto;font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(242,247,255,.53);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:3px 6px}',
+    '.muse-menu-item .kbd{margin-left:auto;font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(242,247,255,.7);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:3px 6px}',
     '.muse-menu-sep{height:1px;background:rgba(255,255,255,.06);margin:6px 4px}',
     '.muse-menu-head{display:flex;align-items:center;gap:8px;padding:10px 10px 6px}',
-    '.muse-menu-head .back{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:7px;background:none;color:rgba(242,247,255,.53);cursor:pointer;padding:0}',
+    '.muse-menu-head .back{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:7px;background:none;color:rgba(242,247,255,.7);cursor:pointer;padding:0}',
     '.muse-menu-head .back:hover{background:rgba(255,255,255,.08);color:#ffffff}',
     '.muse-menu-head .back svg{width:14px;height:14px;display:block}',
     '.muse-menu-head .t{font-weight:700;font-size:13.5px}',
-    '.muse-menu-head .x{margin-left:auto;background:none;border:0;color:rgba(242,247,255,.53);font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:8px}',
+    '.muse-menu-head .x{margin-left:auto;background:none;border:0;color:rgba(242,247,255,.7);font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:8px}',
     '.muse-menu-head .x:hover{color:#ffffff;background:rgba(255,255,255,.06)}',
-    '.muse-menu-status{padding:0 10px 8px;color:rgba(242,247,255,.53);font-size:12px}',
+    '.muse-menu-status{padding:0 10px 8px;color:rgba(242,247,255,.7);font-size:12px}',
     '.muse-menu-status b{color:#ffffff;font-weight:600}',
-    '.muse-menu-foot{padding:8px 12px 8px;color:rgba(242,247,255,.53);font-size:11.5px;border-top:1px solid rgba(255,255,255,.06);margin:6px -6px -6px}',
-    '.muse-menu-empty{padding:10px 12px;color:rgba(242,247,255,.53);font-size:12.5px}',
+    '.muse-menu-foot{padding:8px 12px 8px;color:rgba(242,247,255,.7);font-size:11.5px;border-top:1px solid rgba(255,255,255,.06);margin:6px -6px -6px}',
+    '.muse-menu-empty{padding:10px 12px;color:rgba(242,247,255,.7);font-size:12.5px}',
     // Routine monogram: neutral tile, no colour.
-    '.muse-menu-item .mono{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.08);color:#ffffff;display:flex;align-items:center;justify-content:center;font:700 11px/1 optimisticAI,"optimisticAI Fallback",Optimistic,system-ui,sans-serif}',
-    '.muse-menu-item .tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid rgba(255,255,255,.14);color:rgba(242,247,255,.53);font-size:10.5px;font-weight:600;vertical-align:1px}',
-    '.muse-menu-item.is-running .ti::after{content:" · corriendo";color:rgba(242,247,255,.53);font-weight:500}',
+    '.muse-menu-item .mono{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.08);color:#ffffff;display:flex;align-items:center;justify-content:center;font:700 11px/1 Optimistic,system-ui,sans-serif}',
+    '.muse-menu-item .tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid rgba(255,255,255,.14);color:rgba(242,247,255,.7);font-size:10.5px;font-weight:600;vertical-align:1px}',
+    '.muse-menu-item.is-running .ti::after{content:" · corriendo";color:rgba(242,247,255,.7);font-weight:500}',
     // Editor (inside the menu): tiny form, same surface.
     '.muse-editor{padding:6px 10px 10px}',
-    '.muse-editor label{display:block;margin:8px 0 4px;color:rgba(242,247,255,.53);font-size:11.5px;font-weight:600;letter-spacing:.02em}',
-    '.muse-editor input[type=text],.muse-editor textarea{width:100%;box-sizing:border-box;background:#000000;border:1px solid rgba(255,255,255,.12);border-radius:9px;color:#ffffff;font:13px/1.4 optimisticAI,"optimisticAI Fallback",Optimistic,system-ui,sans-serif;padding:8px 10px;outline:none;resize:vertical}',
+    '.muse-editor label{display:block;margin:8px 0 4px;color:rgba(242,247,255,.7);font-size:11.5px;font-weight:600;letter-spacing:.02em}',
+    '.muse-editor input[type=text],.muse-editor textarea{width:100%;box-sizing:border-box;background:#2b2b2b;border:1px solid rgba(255,255,255,.12);border-radius:9px;color:#ffffff;font:13px/1.4 Optimistic,system-ui,sans-serif;padding:8px 10px;outline:none;resize:vertical}',
     '.muse-editor input[type=text]:focus,.muse-editor textarea:focus{border-color:rgba(255,255,255,.4)}',
     '.muse-editor textarea{min-height:92px}',
     '.muse-editor .row{display:flex;align-items:center;gap:8px;margin-top:10px}',
     '.muse-editor .chk{display:inline-flex;align-items:center;gap:7px;color:#ffffff;font-size:12.5px;cursor:pointer}',
     '.muse-editor .chk input{width:14px;height:14px;accent-color:#ffffff}',
     '.muse-editor .err{color:#ff6b6b;font-size:12px;margin-top:8px;white-space:pre-wrap}',
-    '.muse-editor .hint{color:rgba(242,247,255,.53);font-size:11.5px;margin-top:6px}',
-    '.muse-btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#ffffff;font:600 12.5px/1 optimisticAI,"optimisticAI Fallback",Optimistic,system-ui,sans-serif;cursor:pointer}',
+    '.muse-editor .hint{color:rgba(242,247,255,.7);font-size:11.5px;margin-top:6px}',
+    '.muse-btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#ffffff;font:600 12.5px/1 Optimistic,system-ui,sans-serif;cursor:pointer}',
     '.muse-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.16)}',
     '.muse-btn:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}',
     '.muse-btn.primary{background:#ffffff;color:#000000;border-color:#ffffff}',
     '.muse-btn.primary:hover{background:#ffffff}',
     '.muse-btn.danger{color:#ff6b6b;border-color:rgba(255,107,107,.35)}',
     '.muse-btn.danger:hover{background:rgba(255,107,107,.08)}',
-    '.muse-btn.icon{width:32px;padding:0;color:rgba(242,247,255,.53)}',
+    '.muse-btn.icon{width:32px;padding:0;color:rgba(242,247,255,.7)}',
     '.muse-btn.icon:hover{color:#ffffff}',
     '.muse-editor .actions{display:flex;gap:8px;margin-top:12px}',
     '.muse-editor .actions .spacer{flex:1}',
     // Status chip above the composer while a flow runs.
-    '.muse-flow-chip{display:flex;align-items:center;gap:8px;background:#000000;border:1px solid rgba(255,255,255,.12);border-left:3px solid #ffffff;border-radius:10px;color:#ffffff;font:13px/1.4 optimisticAI,"optimisticAI Fallback",Optimistic,system-ui,sans-serif;padding:8px 10px;margin:0 0 8px;box-shadow:0 6px 20px rgba(0,0,0,.4)}',
+    '.muse-flow-chip{display:flex;align-items:center;gap:8px;background:#383838cc;border:1px solid rgba(255,255,255,.12);border-left:3px solid #ffffff;border-radius:10px;color:#ffffff;font:13px/1.4 Optimistic,system-ui,sans-serif;padding:8px 10px;margin:0 0 8px;box-shadow:0 6px 20px rgba(0,0,0,.4);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}',
     '.muse-flow-chip.err{border-left-color:#ff6b6b}',
     '.muse-flow-chip .tx{flex:1;min-width:0}',
-    '.muse-flow-chip .muted{color:rgba(242,247,255,.53);font-size:12px}',
-    '.muse-flow-chip button{flex:0 0 auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:#ffffff;border-radius:8px;padding:6px 10px;font:600 12.5px/1 optimisticAI,"optimisticAI Fallback",Optimistic,system-ui,sans-serif;cursor:pointer}',
+    '.muse-flow-chip .muted{color:rgba(242,247,255,.7);font-size:12px}',
+    '.muse-flow-chip button{flex:0 0 auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:#ffffff;border-radius:8px;padding:6px 10px;font:600 12.5px/1 Optimistic,system-ui,sans-serif;cursor:pointer}',
     '.muse-flow-chip button:hover{background:rgba(255,255,255,.12)}',
     '.muse-flow-chip button.go{background:#ffffff;color:#000000;border-color:#ffffff}',
     '.muse-flow-chip.flash{animation:muse-flow-flash .5s ease 2}',
@@ -503,7 +508,9 @@
     if (win.__museFlowInstalled) return win.__museFlow || null;
     // main.js serialises config to the page, so a function-valued broker never
     // arrives; the preload exposes the same { list, save } on the page window.
-    var broker = config.broker || win.__museFlowBrokerIPC__ || null; // { list(), save(routines) }
+    // El preload (contextBridge) es el canal real de la GUI y manda sobre
+    // cualquier broker que llegue por config (eso sólo lo usan los tests).
+    var broker = win.__museFlowBrokerIPC__ || config.broker || null; // { list(), save(routines) }
     var status = config.status || {};
     var state = { running: null, attached: false, composerFound: false, seenStreaming: false, poll: null, pane: null, routines: [], routinesSource: null };
     var routines = [];
@@ -599,7 +606,16 @@
       paneNode.style.zIndex = '2147483647';
       var w = paneNode.offsetWidth || 300;
       paneNode.style.left = Math.max(8, Math.min(r.left, win.innerWidth - w - 8)) + 'px';
-      paneNode.style.bottom = Math.max(8, win.innerHeight - r.top + 8) + 'px';
+      // El panel crece hacia arriba (anclado por bottom). Nunca puede pasarse
+      // del borde superior: el alto disponible es lo que hay entre el borde y
+      // el pill, menos 16 px de aire. Así las subpestañas largas hacen scroll
+      // dentro de la ventana en vez de salirse por arriba.
+      var bottomGap = Math.max(8, win.innerHeight - r.top + 8);
+      var available = win.innerHeight - bottomGap - 16;
+      if (available > 120) {
+        paneNode.style.maxHeight = Math.min(available, Math.round(win.innerHeight * 0.7)) + 'px';
+      }
+      paneNode.style.bottom = bottomGap + 'px';
     }
 
     function makeItem(ico, title, desc, onClick, opts) {

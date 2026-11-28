@@ -729,3 +729,98 @@ test('installFlowUI sin document devuelve null', () => {
   delete globalThis.document;
   assert.equal(flow.installFlowUI({ builtIns: [], customs: [], status: {} }), null);
 });
+
+// ---------- broker por el preload (el camino real en la GUI) ----------
+test('el broker del preload (window.__museFlowBrokerIPC__) manda sobre config.broker', async () => {
+  const { doc } = makeAttachComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    // Simula lo que el contextBridge expone en la página real (asíncrono).
+    const fromPreload = { routines: [{ id: 'del-preload', monogram: 'PP', title: 'Del preload', description: 'x', prompt: 'p' }], source: 'profile' };
+    let saved = null;
+    globalThis.__museFlowBrokerIPC__ = {
+      list: () => Promise.resolve(fromPreload),
+      save: (routines) => { saved = routines; return Promise.resolve({ ok: true, routines }); },
+    };
+    const configBroker = { list: () => ({ routines: [], source: 'config' }), save: () => ({ ok: false }) };
+    handle = flow.installFlowUI({ customs: [], status: {}, broker: configBroker });
+    await sleep(10);
+    // El preload está disponible: sus rutinas son las que valen.
+    assert.deepEqual(handle.status().routines, ['del-preload']);
+    assert.equal(handle.status().routinesSource, 'profile');
+    // Guardar desde el editor va al preload, no al broker de config.
+    handle.openRoutines();
+    const sub = doc.body.querySelector('.muse-menu');
+    sub.querySelectorAll('.muse-menu-item').find((b) => b.getAttribute('data-muse-action') === 'open-editor').click();
+    let editor = doc.body.querySelector('.muse-menu.is-editor');
+    editor.querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'new-routine').click();
+    editor = doc.body.querySelector('.muse-menu.is-editor');
+    const texts = editor.querySelectorAll('input').filter((i) => i.type === 'text');
+    texts[0].value = 'Nueva del preload';
+    editor.querySelector('textarea').value = 'haz algo';
+    editor.querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'save').click();
+    await sleep(10);
+    assert.ok(saved, 'el preload recibió el guardado');
+    assert.equal(saved.length, 2);
+    assert.equal(saved[1].title, 'Nueva del preload');
+  } finally {
+    delete globalThis.__museFlowBrokerIPC__;
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
+test('sin preload y sin broker: el editor avisa y no inventa un guardado', () => {
+  const { doc } = makeAttachComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    handle = flow.installFlowUI({ customs: ROUTINES, status: {} });
+    handle.openRoutines();
+    const sub = doc.body.querySelector('.muse-menu');
+    sub.querySelectorAll('.muse-menu-item').find((b) => b.getAttribute('data-muse-action') === 'open-editor').click();
+    const editor = doc.body.querySelector('.muse-menu.is-editor');
+    const del = editor.querySelectorAll('.muse-editor-row')[0].querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'delete');
+    del.click();
+    // Sin canal de guardado, el chip de error lo dice y la lista no cambia.
+    const chip = doc.body.querySelector('.muse-flow-chip');
+    assert.ok(chip, 'se avisa del fallo');
+    assert.ok(chip.querySelector('.tx').innerHTML.includes('No pude'));
+    assert.deepEqual(handle.status().routines, ['revisar-ci', 'resumir-gmail']);
+  } finally {
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
+// ---------- regresiones encontradas al verificar en vivo ----------
+test('normalizeRoutine deriva el id del título cuando no se lo pasan', () => {
+  const n = flow.normalizeRoutine({ title: 'Checar Disco', prompt: 'x' });
+  assert.equal(n.ok, true, 'una rutina sin id explícito debe ser válida');
+  assert.equal(n.routine.id, 'checar-disco');
+  // Un id explícito se respeta (normalizado).
+  const m = flow.normalizeRoutine({ id: 'Mi ID Raro', title: 'T', prompt: 'x' });
+  assert.equal(m.routine.id, 'mi-id-raro');
+});
+
+test('FlowStore + normalizeRoutine de punta a punta en disco', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowe2e-'));
+  try {
+    const store = new FlowStore({ profileDir: dir, templateFile: path.join(__dirname, '..', 'flows.json') });
+    assert.equal(store.ensure(), true);
+    const cur = store.load().routines;
+    const n = flow.normalizeRoutine({ title: 'Checar disco', prompt: 'Dime cuánto espacio queda.' });
+    assert.equal(n.ok, true);
+    const res = store.save(cur.concat([n.routine]));
+    assert.equal(res.ok, true);
+    assert.equal(res.routines.length, cur.length + 1);
+    // Persistió y se relee igual desde el disco.
+    const again = new FlowStore({ profileDir: dir, templateFile: null }).load();
+    assert.ok(again.routines.some((r) => r.id === 'checar-disco'));
+    // Borrar y volver a la plantilla.
+    assert.equal(store.remove('checar-disco').ok, true);
+    assert.equal(store.reset().ok, true);
+    assert.equal(store.load().routines.length, cur.length);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
