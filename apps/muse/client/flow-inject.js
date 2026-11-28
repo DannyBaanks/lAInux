@@ -253,6 +253,103 @@
     }
   }
 
+  // ----- folder upload: many small files travel as zip blocks -----
+  // Above FOLDER_ZIP_THRESHOLD files, a folder is packed into STORE zips (no
+  // compression, CRC-32 checked by every unzip tool) of at most BLOCK_LIMIT
+  // bytes each, so one drop does not hand Muse a list of 100 loose files.
+  var FOLDER_ZIP_THRESHOLD = 10;
+  var BLOCK_LIMIT = 24000000; // bytes; under the 25 MB per-file ceiling
+
+  var CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE[n] = c >>> 0;
+      }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // entries: [{ name, data: Uint8Array }] -> Blob (application/zip, STORE).
+  function buildStoredZip(entries) {
+    var enc = new TextEncoder();
+    var parts = [], central = [], offset = 0;
+    entries.forEach(function (e) {
+      var nameBytes = enc.encode(e.name);
+      var size = e.data.length;
+      var crc = crc32(e.data);
+      var lh = new Uint8Array(30 + nameBytes.length);
+      var dv = new DataView(lh.buffer);
+      dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, 0x0800, true);
+      dv.setUint16(8, 0, true); dv.setUint16(10, 0, true); dv.setUint16(12, 0x21, true);
+      dv.setUint32(14, crc, true); dv.setUint32(18, size, true); dv.setUint32(22, size, true);
+      dv.setUint16(26, nameBytes.length, true); dv.setUint16(28, 0, true);
+      lh.set(nameBytes, 30);
+      parts.push(lh, e.data);
+      var ch = new Uint8Array(46 + nameBytes.length);
+      var cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0x21, true); cv.setUint32(16, crc, true); cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true); cv.setUint16(28, nameBytes.length, true); cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true); cv.setUint16(34, 0, true); cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true); cv.setUint32(42, offset, true);
+      ch.set(nameBytes, 46);
+      central.push(ch);
+      offset += lh.length + size;
+    });
+    var cdSize = 0;
+    central.forEach(function (c) { cdSize += c.length; });
+    var end = new Uint8Array(22);
+    var ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(4, 0, true); ev.setUint16(6, 0, true);
+    ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true); ev.setUint16(20, 0, true);
+    return new Blob(parts.concat(central, [end]), { type: 'application/zip' });
+  }
+
+  // Greedy split of files into batches whose estimated zip size stays <= limit.
+  // A file larger than the limit travels alone (it cannot be split here).
+  function planFolderBatches(files, limit) {
+    var batches = [], cur = [], curCost = 0;
+    files.forEach(function (f) {
+      var name = f.webkitRelativePath || f.name || 'archivo';
+      var item = { file: f, name: name, size: f.size || 0 };
+      var cost = item.size + name.length * 2 + 100;
+      if (cur.length && curCost + cost > limit) { batches.push(cur); cur = []; curCost = 0; }
+      cur.push(item);
+      curCost += cost;
+    });
+    if (cur.length) batches.push(cur);
+    return batches;
+  }
+
+  // done(parts, note): parts are Files to hand to the page's input.
+  function prepareFolderUpload(files, win, done) {
+    if (files.length <= FOLDER_ZIP_THRESHOLD) return done(files, null);
+    var batches = planFolderBatches(files, BLOCK_LIMIT);
+    var total = batches.length;
+    var FileCtor = win.File || File;
+    var ready = batches.map(function (batch, i) {
+      if (batch.length === 1 && batch[0].size > BLOCK_LIMIT) return Promise.resolve(batch[0].file);
+      return Promise.all(batch.map(function (it) {
+        return it.file.arrayBuffer().then(function (buf) { return { name: it.name, data: new Uint8Array(buf) }; });
+      })).then(function (entries) {
+        return new FileCtor([buildStoredZip(entries)], 'carpeta-' + (i + 1) + '-de-' + total + '.zip', { type: 'application/zip' });
+      });
+    });
+    Promise.all(ready).then(function (parts) {
+      done(parts, 'Carpeta: ' + files.length + ' archivos en ' + total + ' zip' + (total === 1 ? '' : 's') + ' de hasta 24 MB.');
+    }).catch(function () {
+      done([], null);
+    });
+  }
+
   function setComposerText(editable, text, win) {
     try {
       var proto = null;
@@ -298,7 +395,7 @@
     // point: the same pill, same style, sitting before the mic / send button.
     '.muse-attach-btn.is-own-slot{margin-right:6px}',
     // Primary menu and sub-menus share one surface.
-    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#121218;border:1px solid #26262e;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#f2f2f5;font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;padding:6px}',
+    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#121218;border:1px solid #26262e;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#f2f2f5;font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden;overflow-y:auto;max-height:min(70vh,520px);padding:6px}',
     '.muse-menu.is-sub{width:320px}',
     '.muse-menu.is-editor{width:360px}',
     '.muse-menu-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer;color:#f2f2f5}',
@@ -404,7 +501,9 @@
     var win = global;
     if (!doc || !win) return null;
     if (win.__museFlowInstalled) return win.__museFlow || null;
-    var broker = config.broker || null; // { list(), save(routines) }
+    // main.js serialises config to the page, so a function-valued broker never
+    // arrives; the preload exposes the same { list, save } on the page window.
+    var broker = config.broker || win.__museFlowBrokerIPC__ || null; // { list(), save(routines) }
     var status = config.status || {};
     var state = { running: null, attached: false, composerFound: false, seenStreaming: false, poll: null, pane: null, routines: [], routinesSource: null };
     var routines = [];
@@ -583,10 +682,16 @@
             folderInput.style.display = 'none';
             folderInput.addEventListener('change', function () {
               var files = Array.prototype.slice.call(folderInput.files || []);
+              folderInput.value = '';
               if (!files.length) return;
               var target = findFileInput(doc);
-              if (!injectFiles(target, files, win)) showChip('error', 'No pude entregar la carpeta a Muse (' + files.length + ' archivos).');
-              folderInput.value = '';
+              prepareFolderUpload(files, win, function (parts, note) {
+                if (!parts.length || !injectFiles(target, parts, win)) {
+                  showChip('error', 'No pude entregar la carpeta a Muse (' + files.length + ' archivos).');
+                } else if (note) {
+                  showChip('done', note);
+                }
+              });
             });
             doc.body.appendChild(folderInput);
           }
@@ -1042,6 +1147,11 @@
     submitComposer: submitComposer,
     closestButtonRow: closestButtonRow,
     installFlowUI: installFlowUI,
+    crc32: crc32,
+    buildStoredZip: buildStoredZip,
+    planFolderBatches: planFolderBatches,
+    BLOCK_LIMIT: BLOCK_LIMIT,
+    FOLDER_ZIP_THRESHOLD: FOLDER_ZIP_THRESHOLD,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined' && window.__MUSE_FLOW_CONFIG__) {
