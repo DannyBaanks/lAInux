@@ -36,6 +36,10 @@ function startCredentialBroker({ profile, handler, socketPath = abstractSocketNa
   const server = net.createServer((connection) => {
     let input = '';
     let answered = false;
+    // Cancellation: when the client goes away mid-request (e.g. another
+    // approval channel answered first), the handler's signal aborts so a
+    // dialog can close itself instead of lingering until its own timeout.
+    const controller = new AbortController();
     connection.setEncoding('utf8');
     connection.on('data', async (chunk) => {
       input += chunk;
@@ -52,7 +56,7 @@ function startCredentialBroker({ profile, handler, socketPath = abstractSocketNa
         const request = JSON.parse(input.slice(0, newline));
         if (request.token !== token) throw new Error('Broker authentication failed');
         if (typeof request.method !== 'string') throw new Error('Broker method is required');
-        const result = await handler(request.method, request.params ?? {});
+        const result = await handler(request.method, request.params ?? {}, controller.signal);
         response = { ok: true, result };
       } catch (error) {
         response = { ok: false, error: { code: error.code ?? 'broker_error', message: error.message } };
@@ -63,7 +67,8 @@ function startCredentialBroker({ profile, handler, socketPath = abstractSocketNa
       }
       connection.end(`${encoded}\n`);
     });
-    connection.on('error', () => {});
+    connection.on('error', () => { controller.abort(); });
+    connection.on('close', () => { controller.abort(); });
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -78,7 +83,7 @@ function startCredentialBroker({ profile, handler, socketPath = abstractSocketNa
   });
 }
 
-function brokerRequest(profile, method, params = {}, { timeoutMs = 120000 } = {}) {
+function brokerRequest(profile, method, params = {}, { timeoutMs = 120000, signal } = {}) {
   const config = readBrokerConfig(profile);
   return new Promise((resolve, reject) => {
     const connection = net.createConnection(config.socket);
@@ -87,6 +92,19 @@ function brokerRequest(profile, method, params = {}, { timeoutMs = 120000 } = {}
       connection.destroy();
       reject(new Error(`Muse broker timed out: ${method}`));
     }, timeoutMs);
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      connection.destroy();
+      cleanup();
+      reject(new Error(`Muse broker request aborted: ${method}`));
+    };
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     connection.setEncoding('utf8');
     connection.on('connect', () => {
       connection.write(`${JSON.stringify({ token: config.token, method, params })}\n`);
@@ -95,12 +113,12 @@ function brokerRequest(profile, method, params = {}, { timeoutMs = 120000 } = {}
       input += chunk;
       if (input.length > MAX_RESPONSE_BYTES) {
         connection.destroy();
-        clearTimeout(timer);
+        cleanup();
         reject(new Error('Muse broker response is too large'));
       }
     });
     connection.on('end', () => {
-      clearTimeout(timer);
+      cleanup();
       try {
         const response = JSON.parse(input.trim());
         if (!response.ok) {
@@ -111,7 +129,7 @@ function brokerRequest(profile, method, params = {}, { timeoutMs = 120000 } = {}
       } catch (error) { reject(error); }
     });
     connection.on('error', (error) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`Muse shell broker is unavailable: ${error.message}. Start muse-desktop first.`));
     });
   });

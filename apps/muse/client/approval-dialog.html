@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Muse — aprobación</title>
+<style>
+  /* Mismo lenguaje visual que el picker de Flow: fondo oscuro de la app,
+     acento verde neón del Malbolgato. Sin recursos externos. */
+  :root {
+    --bg: #0b0b0f; --panel: #121218; --border: #26262e;
+    --text: #f2f2f5; --muted: #9a9aa5; --accent: #39ff88;
+    --accent-dim: rgba(57,255,136, .14); --danger: #ff5c5c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body { padding: 20px 22px 18px; font: 14px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; user-select: none; }
+  .dlg { max-width: 576px; margin: 0 auto; }
+  .head { display: flex; gap: 12px; align-items: flex-start; }
+  .mark { flex: 0 0 36px; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-dim); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; }
+  h1 { font-size: 17px; line-height: 1.35; margin: 2px 0 0; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+  .cmd { margin: 16px 0 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; max-height: 220px; overflow: auto; }
+  .cmd pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.6 ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace; color: #d8ffe9; user-select: text; }
+  .meta { margin: 12px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.7; word-break: break-word; }
+  .meta b { color: #c9c9d2; font-weight: 600; }
+  .turn-note { margin: 12px 0 0; padding: 10px 12px; border: 1px solid rgba(57,255,136, .35); background: var(--accent-dim); border-radius: 10px; color: #c8f7db; font-size: 13px; }
+  .foot { display: flex; gap: 10px; margin-top: 18px; }
+  .foot button { flex: 1; border: 0; border-radius: 10px; padding: 13px 10px; font: 600 14px/1.2 inherit; font-family: inherit; cursor: pointer; }
+  #btn-deny { background: #1e1e26; color: var(--text); border: 1px solid var(--border); }
+  #btn-deny:hover { background: #26262f; }
+  #btn-allow { background: var(--accent); color: #04140a; }
+  #btn-allow:hover { filter: brightness(1.08); }
+  #btn-turn { display: block; width: 100%; margin-top: 10px; padding: 12px 10px; border-radius: 10px; background: transparent; color: var(--accent); border: 1px solid rgba(57,255,136, .5); font: 600 13.5px/1.2 inherit; font-family: inherit; cursor: pointer; }
+  #btn-turn:hover { background: var(--accent-dim); }
+  .count { text-align: center; color: var(--muted); font-size: 12px; margin-top: 12px; }
+</style>
+</head>
+<body>
+  <div class="dlg">
+    <div class="head">
+      <div class="mark">&#10003;</div>
+      <div>
+        <h1 id="dlg-title">Muse pide permiso</h1>
+        <p class="sub">Revisa antes de permitir. Nada se ejecuta sin tu clic.</p>
+      </div>
+    </div>
+    <div class="cmd"><pre id="dlg-command"></pre></div>
+    <div class="meta" id="dlg-meta"></div>
+    <div class="turn-note" id="dlg-turn" hidden></div>
+    <div class="foot">
+      <button id="btn-deny" type="button" tabindex="-1">Rechazar</button>
+      <button id="btn-allow" type="button" tabindex="-1">Permitir</button>
+    </div>
+    <button id="btn-turn" type="button" tabindex="-1" hidden>Aprobar todo este turno</button>
+    <div class="count" id="dlg-countdown"></div>
+  </div>
+<script>
+  // Solo ratón, como quedó acordado: el teclado no hace nada en este diálogo.
+  // Ni Enter/Space/Espacio aprueban, ni Escape niega: solo un clic real responde.
+  // (El proceso principal además devuelve el foco a tu ventana con xdotool,
+  // igual que hacía ask-dialog.js con zenity.)
+  window.addEventListener('keydown', function (e) { e.preventDefault(); e.stopPropagation(); }, true);
+  window.addEventListener('keypress', function (e) { e.preventDefault(); e.stopPropagation(); }, true);
+  window.addEventListener('keyup', function (e) { e.preventDefault(); e.stopPropagation(); }, true);
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+
+  function el(id) { return document.getElementById(id); }
+  function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  var remaining = 110;
+  var timer = null;
+  function renderCountdown() {
+    var m = Math.floor(remaining / 60), s = remaining % 60;
+    el('dlg-countdown').textContent = 'Se niega solo en ' + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function answer(kind) {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (window.museApproval && window.museApproval.answer) window.museApproval.answer(kind);
+  }
+  el('btn-deny').addEventListener('click', function () { answer('deny'); });
+  el('btn-allow').addEventListener('click', function () { answer('allow'); });
+  el('btn-turn').addEventListener('click', function () { answer('turn'); });
+
+  // El proceso principal llama a esto con los datos del diálogo.
+  window.museApprovalSetData = function (data) {
+    data = data || {};
+    el('dlg-title').textContent = data.title || 'Muse pide permiso';
+    el('dlg-command').textContent = data.detail || '';
+    var meta = [];
+    if (data.folder) meta.push('<b>Carpeta:</b> ' + escapeHtml(data.folder));
+    if (data.digest) meta.push('<b>Huella:</b> ' + escapeHtml(data.digest));
+    el('dlg-meta').innerHTML = meta.join('<br>');
+    if (data.turnOffered) {
+      var t = el('dlg-turn'); t.hidden = false;
+      t.textContent = 'Aprobar todo este turno: las siguientes acciones de Muse en esta carpeta pasan sin preguntar durante 10 min (se apaga solo). Todo queda en el log: muse-node undo.';
+      el('btn-turn').hidden = false;
+    }
+    remaining = Math.max(1, Math.ceil((data.timeoutMs || 110000) / 1000));
+    renderCountdown();
+    timer = setInterval(function () {
+      remaining -= 1;
+      if (remaining <= 0) { clearInterval(timer); timer = null; answer('timeout'); return; }
+      renderCountdown();
+    }, 1000);
+  };
+</script>
+</body>
+</html>

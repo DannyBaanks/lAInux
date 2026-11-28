@@ -4,9 +4,11 @@
 // window, auth popups allowed. The protocol-native client (edge-chat WS,
 // native composer) grows inside this same shell.
 const { app, BrowserWindow, Menu } = require('electron');
+const fs = require('node:fs');
 const os = require('os');
 const path = require('path');
 const { startCredentialBroker } = require('./broker');
+const { showApprovalDialog } = require('./approval-dialog');
 const {
   acquireColdLease,
   coldLeaseSession,
@@ -14,6 +16,9 @@ const {
   noiseToken,
   standardSession,
 } = require('../daemon/lib/credentials');
+const { TurnApproval } = require('../daemon/lib/turn-approval');
+const { FlowMode } = require('../daemon/lib/flow');
+const { defaultStateDirectory } = require('../daemon/lib/workspace-authority');
 
 const PROFILE = process.env.MUSE_PROFILE || path.join(
   process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
@@ -21,6 +26,56 @@ const PROFILE = process.env.MUSE_PROFILE || path.join(
 );
 const PARTITION = 'persist:muse';
 const HOME_URL = 'https://muse.ai/';
+
+// ---- Flow picker: optional layer over the official web app (not a fork) ----
+// main.js reads the routine definitions + the turn/flow status and injects
+// flow-inject.js into the page. The page's own composer + send button do
+// the work; the injection only adds the button and the picker. If the
+// injection fails, the app works exactly as before (fail-closed).
+const FLOW_DEFAULTS = path.join(__dirname, 'flows.json');
+const FLOW_INJECT = path.join(__dirname, 'flow-inject.js');
+
+function readJsonSafe(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// Read-only: the picker shows whether a turn/flow is active; it never
+// writes these files (only the operator can switch them on).
+function flowStatus() {
+  const stateDir = defaultStateDirectory();
+  let turn = { active: false };
+  let flow = { active: false };
+  try { turn = new TurnApproval({ file: path.join(stateDir, 'turn.json') }).status(); } catch { /* off */ }
+  try { flow = new FlowMode({ file: path.join(stateDir, 'flow.json') }).status(); } catch { /* off */ }
+  return { turn, flow };
+}
+
+function flowConfig() {
+  const defaults = readJsonSafe(FLOW_DEFAULTS) || { routines: [] };
+  const customs = readJsonSafe(path.join(PROFILE, 'flows.json'));
+  return {
+    builtIns: defaults.routines || [],
+    customs: (customs && customs.routines) || [],
+    status: flowStatus(),
+  };
+}
+
+async function installFlow(win) {
+  if (!win || win.isDestroyed()) return;
+  let code;
+  try { code = fs.readFileSync(FLOW_INJECT, 'utf8'); } catch (error) {
+    console.error('[muse-flow] no se pudo leer flow-inject.js:', error.message);
+    return;
+  }
+  const config = flowConfig();
+  const script = `window.__MUSE_FLOW_CONFIG__ = ${JSON.stringify(config)};\n${code}\n;window.__museFlow ? window.__museFlow.status() : { installed: false };`;
+  try {
+    const status = await win.webContents.executeJavaScript(script, true);
+    console.log('[muse-flow]', JSON.stringify(status));
+  } catch (error) {
+    console.error('[muse-flow] inyección falló:', error.message);
+  }
+}
 
 app.setName('muse-desktop');
 app.setPath('userData', PROFILE);
@@ -93,6 +148,10 @@ function makeWindow(url) {
   w.webContents.on('did-fail-load', (_e, code, desc, failedUrl) => {
     console.error('[muse] load failed', code, desc, failedUrl);
   });
+  // (Re)install the Flow picker on every page load and SPA navigation.
+  // The injected script guards against double installation.
+  w.webContents.on('did-finish-load', () => installFlow(w));
+  w.webContents.on('did-navigate-in-page', () => installFlow(w));
   w.loadURL(url);
   return w;
 }
@@ -123,10 +182,14 @@ async function hatchFetch(input, init = {}) {
   };
 }
 
-async function handleBrokerRequest(method, params) {
+async function handleBrokerRequest(method, params, signal) {
   switch (method) {
     case 'session.status':
       return { ready: app.isReady(), partition: PARTITION, url: win?.webContents.getURL() ?? null };
+    case 'approval.ask':
+      // The daemon's desktop approval channel: a styled mouse-only dialog
+      // in this shell. Falls back to zenity daemon-side when this errors.
+      return showApprovalDialog(win, params, { timeoutMs: params.timeoutMs ?? 110000, signal });
     case 'credentials.standardSession':
       return standardSession(hatchFetch, params);
     case 'credentials.coldLease':

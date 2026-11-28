@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "routines": [
+    {
+      "id": "revisar-ci",
+      "monogram": "CI",
+      "title": "Revisar CI",
+      "description": "ISyCode: qué está en rojo en main y PRs, y si es flake o fallo real.",
+      "prompt": "Revisa el CI de ISyCode en GitHub (main y PRs abiertos) y dime qué está en rojo, en qué job y si es flake o fallo real. No re-ejecutes nada sin preguntarme.",
+      "needsTurn": false
+    },
+    {
+      "id": "resumir-gmail",
+      "monogram": "GM",
+      "title": "Resumir Gmail",
+      "description": "El resumen diario ahora mismo: CI, pagos y suscripciones.",
+      "prompt": "Hazme el resumen de Gmail de ahora mismo, como el resumen diario de las 8:09: fallos de CI en GitHub y avisos de pagos y suscripciones. Conciso y en español.",
+      "needsTurn": false
+    },
+    {
+      "id": "checar-oklo",
+      "monogram": "OK",
+      "title": "Checar Oklo",
+      "description": "El swarm Malbolge: cuántos frentes van verificados y cuál está más cerca.",
+      "prompt": "Revisa ~/Development/oklo-swarm/verified/ y el estado del swarm y dime cuántos frentes van verificados, cuál está más cerca y si algo cambió desde la última vez.",
+      "needsTurn": false
+    }
+  ]
+}

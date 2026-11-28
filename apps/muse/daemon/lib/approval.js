@@ -143,4 +143,4 @@ function createZenityApprover(options = {}) {
   return async (request) => (await channel.ask(request))?.approved === true;
 }
 
-module.exports = { createZenityApprover, createZenityChannel, describe, preview };
+module.exports = { createZenityApprover, createZenityChannel, describe, preview, TURN_BUTTON };

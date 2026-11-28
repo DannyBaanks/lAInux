@@ -15,7 +15,7 @@ const { ReceiptLog } = require('../lib/receipts');
 
 function receiptsFile() { return path.join(defaultStateDirectory(), 'receipts', 'muse-node.jsonl'); }
 const { MuseNodeService } = require('../lib/node-service');
-const { createZenityChannel } = require('../lib/approval');
+const { createDesktopChannel } = require('../lib/approval-desktop');
 const { createApprovalBroker } = require('../lib/approval-broker');
 const { FlowMode, parseMinutes } = require('../lib/flow');
 const { TurnApproval } = require('../lib/turn-approval');
@@ -190,7 +190,9 @@ async function start(profile, options = {}) {
   const undoLog = new UndoLog({ directory: undoDirectory() });
   // Approval channels the model cannot reach: the desktop dialog and, when
   // paired, the private Telegram chat. First explicit answer wins.
-  const channels = [createZenityChannel()];
+  // Desktop first (styled mouse-only dialog in the shell); zenity lives
+  // inside that channel as its fallback when the shell is down.
+  const channels = [createDesktopChannel({ profile })];
   const phone = openTelegramChannel({ flow, authority });
   if (phone) channels.push(phone.start());
   const approve = createApprovalBroker({ channels });
@@ -340,6 +342,16 @@ async function telegramCommand(sub, args) {
   }
 }
 
+async function desktopCommand(sub, args, profile) {
+  if (sub !== 'test') throw new Error('usage: muse-node desktop test');
+  const channel = createDesktopChannel({ profile });
+  if (!channel.available()) throw new Error('sin display: el diálogo de escritorio no puede mostrarse');
+  const digest = require('node:crypto').createHash('sha256').update(`desktop-test ${Date.now()}`).digest('hex');
+  console.log('Diálogo de prueba: pulsa Permitir, Rechazar o Aprobar todo este turno (110 s)…');
+  const answer = await channel.ask({ command_id: 'shell.exec', params: { command: 'echo "prueba de aprobación: no se ejecuta nada"', cwd: '~' }, digest, turnOffered: true });
+  console.log(`respuesta: ${answer === null ? 'sin respuesta (caducó o sin canal)' : JSON.stringify(answer)}`);
+}
+
 function flowCommand(sub, args) {
   const flow = new FlowMode({ file: flowFile() });
   if (sub === 'on') {
@@ -459,6 +471,7 @@ async function main() {
   if (command === 'status') return printStatus();
   if (command === 'telegram') return telegramCommand(process.argv[3], process.argv.slice(4));
   if (command === 'flow') return flowCommand(process.argv[3], process.argv.slice(4));
+  if (command === 'desktop') return desktopCommand(process.argv[3], process.argv.slice(4), profile);
   if (['policy', 'grant', 'revoke', 'lock', 'unlock', 'receipts', 'turn', 'undo'].includes(command)) return authorityCommand(command, process.argv.slice(3));
   const options = { cold: process.argv.includes('--cold'), stayMs: stayMs() };
   if (command === 'probe') return probe(profile, options);
