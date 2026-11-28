@@ -1,25 +1,28 @@
 'use strict';
 
-// Flow picker for the Muse desktop shell (lAInux).
+// Flow for the Muse desktop shell (lAInux).
 //
 // Injected by main.js into the muse.ai page (executeJavaScript, main world).
-// Not a fork: the page's own composer + send button do the work. This only
-// adds a Flow button next to the microphone and a picker of routine prompts.
-// Everything a routine does goes through the chat, so approvals, receipts
-// and the undo log apply exactly as if Danny had typed the prompt himself.
+// Not a fork: the page's own composer + send button do the work.
 //
-// A routine never widens a grant and never touches flow.json/turn.json:
-// those live in the protected authority directory and only the operator
-// (terminal, Telegram, or the approval dialog's turn button) can switch
-// them on. The picker only READS their status (passed in the config) so
-// Danny always sees whether a turn/flow is active. No invisible modes.
+// What the user sees: ONE pill in the composer (the attach pill, clip icon)
+// whose menu lists the sources (file / folder / clipboard) and, at the end,
+// "Conectores >" and "Rutinas Flow >". Each ">" opens a second list to the
+// side of the first one. There is no separate Flow button in the row any more.
 //
-// The UI is built with DOM APIs (textContent), never innerHTML from data:
-// routine titles and descriptions cannot inject markup into the page.
+// Everything a routine does goes through the chat, so approvals, receipts and
+// the undo log apply exactly as if the user had typed the prompt himself.
+// A routine never widens a grant and never touches flow.json/turn.json.
 //
-// If anything here fails, it fails closed: the button simply does not
-// appear and the page works exactly as before. Diagnostics:
-// window.__museFlow.status() in DevTools.
+// Routines are data, not code: they come from the profile's flows.json and
+// the in-menu editor edits them through the local broker (flow.list /
+// flow.save). The injected UI only ever renders titles/descriptions with
+// textContent; nothing from the data reaches innerHTML unescaped.
+//
+// Palette: Muse's own blacks and greys. No accent colour anywhere except the
+// red of an error. If anything here fails, it fails closed: the UI simply
+// does not appear and the page works exactly as before.
+// Diagnostics: window.__museFlow.status() in DevTools.
 (function (global) {
   // ---------- pure helpers (unit-tested in Node) ----------
   function isObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -53,6 +56,31 @@
       map[r.id] = r; // a custom routine with the same id replaces the built-in
     });
     return order.map(function (id) { return map[id]; });
+  }
+
+  // Normalise one routine coming from the editor form or the broker.
+  // Returns { ok, routine?, errors? }. Trims strings and derives the
+  // monogram from the title when it is left empty.
+  function normalizeRoutine(input) {
+    if (!isObject(input)) return { ok: false, errors: ['la rutina no es un objeto'] };
+    var str = function (v) { return typeof v === 'string' ? v.trim() : ''; };
+    var routine = {
+      id: str(input.id).toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, ''),
+      monogram: str(input.monogram).slice(0, 3).toUpperCase(),
+      title: str(input.title),
+      description: str(input.description),
+      prompt: str(input.prompt),
+      needsTurn: input.needsTurn === true,
+    };
+    if (!routine.monogram) routine.monogram = routine.title.slice(0, 2).toUpperCase();
+    var v = validateFlows({ routines: [routine] });
+    if (!v.ok) return { ok: false, errors: v.errors };
+    return { ok: true, routine: routine };
+  }
+
+  function slugify(text) {
+    return String(text || '').toLowerCase().trim()
+      .replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
   function buildRoutinePrompt(routine) {
@@ -255,59 +283,84 @@
     } catch (e) { return { ok: false, via: 'none' }; }
   }
 
-  // ---------- UI (browser only) ----------
+  // ---------- CSS: Muse's palette (blacks and greys), no accent colour ----------
+  // Tokens mirror the muse.ai composer: #0b0b0f page, #121218 surface,
+  // #1c1c24 hover, #26262e border, #f2f2f5 text, #9a9aa5 muted.
   var CSS = [
-    '.muse-flow-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border:1px solid rgba(57,255,136,.45);border-radius:999px;background:rgba(57,255,136,.08);color:#39ff88;font:600 13px/1 -apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;flex:0 0 auto}',
-    '.muse-flow-btn:hover{background:rgba(57,255,136,.18)}',
-    '.muse-flow-btn:focus-visible{outline:2px solid #39ff88;outline-offset:2px}',
-    '.muse-flow-btn .muse-flow-bolt{font-size:15px;line-height:1}',
-    '.muse-flow-btn{margin-right:6px}',
-    '.muse-attach-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(255,255,255,.06);color:#f2f2f5;cursor:pointer;flex:0 0 auto;position:relative;transition:background .15s ease,border-color .15s ease}',
-    '.muse-attach-btn:hover,.muse-attach-btn:focus-visible{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.28)}',
-    '.muse-attach-btn:focus-visible{outline:2px solid #39ff88;outline-offset:2px}',
-    '.muse-attach-btn[aria-expanded="true"]{background:rgba(57,255,136,.14);border-color:rgba(57,255,136,.5);color:#39ff88}',
+    // The one pill in the composer row (replaces the page's ghost "+").
+    '.muse-attach-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.05);color:#e6e6ea;cursor:pointer;flex:0 0 auto;position:relative;transition:background .15s ease,border-color .15s ease}',
+    '.muse-attach-btn:hover,.muse-attach-btn:focus-visible{background:rgba(255,255,255,.11);border-color:rgba(255,255,255,.22)}',
+    '.muse-attach-btn:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}',
+    '.muse-attach-btn[aria-expanded="true"]{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.26)}',
     '.muse-attach-btn svg{width:16px;height:16px;display:block}',
-    '.muse-attach-btn .muse-attach-caret{width:10px;height:10px;margin-left:3px;margin-right:-2px;opacity:.7}',
-    '.muse-attach-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#121218;border:1px solid #26262e;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#f2f2f5;font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;padding:6px}',
-    '.muse-attach-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer;color:#f2f2f5}',
-    '.muse-attach-item:hover,.muse-attach-item:focus-visible{background:#1c1c24;outline:none}',
-    '.muse-attach-item:focus-visible{box-shadow:inset 0 0 0 2px #39ff88}',
-    '.muse-attach-item[aria-disabled="true"]{opacity:.45;cursor:default}',
-    '.muse-attach-item[aria-disabled="true"]:hover{background:none}',
-    '.muse-attach-ico{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;color:#e6e6ea}',
-    '.muse-attach-ico svg{width:15px;height:15px}',
-    '.muse-attach-item .ti{font-weight:600;font-size:13.5px;display:block}',
-    '.muse-attach-item .de{color:#9a9aa5;font-size:12px;margin-top:1px;display:block}',
-    '.muse-attach-sep{height:1px;background:#1e1e26;margin:6px 4px}',
-    '.muse-attach-foot{padding:8px 12px 8px;color:#9a9aa5;font-size:11.5px;border-top:1px solid #1e1e26;margin:6px -6px -6px}',
-    '.muse-attach-item .kbd{margin-left:auto;font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#9a9aa5;background:#1e1e26;border:1px solid #2c2c36;border-radius:6px;padding:3px 6px}',
-    '.muse-flow-btn.is-running .muse-flow-bolt{animation:muse-flow-spin 1s linear infinite}',
-    '@keyframes muse-flow-spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}',
-    '.muse-flow-picker{position:absolute;z-index:2147483647;width:340px;max-width:92vw;background:#121218;border:1px solid #26262e;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#f2f2f5;font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}',
-    '.muse-flow-picker header{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}',
-    '.muse-flow-picker header .t{font-weight:700;font-size:14px}',
-    '.muse-flow-picker header .x{margin-left:auto;background:none;border:0;color:#9a9aa5;font-size:18px;cursor:pointer;padding:2px 6px;border-radius:8px}',
-    '.muse-flow-picker header .x:hover{color:#f2f2f5;background:#1e1e26}',
-    '.muse-flow-status{padding:0 14px 8px;color:#9a9aa5;font-size:12px}',
-    '.muse-flow-status b{color:#39ff88;font-weight:600}',
-    '.muse-flow-list{padding:4px 8px 8px}',
-    '.muse-flow-item{display:flex;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 8px;cursor:pointer;color:#f2f2f5}',
-    '.muse-flow-item:hover,.muse-flow-item:focus-visible{background:#1c1c24;outline:none}',
-    '.muse-flow-item:focus-visible{box-shadow:inset 0 0 0 2px #39ff88}',
-    '.muse-flow-mono{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(57,255,136,.14);color:#39ff88;display:flex;align-items:center;justify-content:center;font:700 11px/1 -apple-system,"Segoe UI",Roboto,sans-serif}',
-    '.muse-flow-item .ti{font-weight:650;font-size:13.5px}',
-    '.muse-flow-item .de{color:#9a9aa5;font-size:12px;margin-top:1px}',
-    '.muse-flow-item .tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid rgba(57,255,136,.5);color:#39ff88;font-size:10.5px;font-weight:700;vertical-align:1px}',
-    '.muse-flow-foot{padding:8px 14px 12px;color:#9a9aa5;font-size:11.5px;border-top:1px solid #1e1e26}',
-    '.muse-flow-chip{display:flex;align-items:center;gap:8px;background:#121218;border:1px solid #26262e;border-left:3px solid #39ff88;border-radius:10px;color:#f2f2f5;font:13px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 10px;margin:0 0 8px;box-shadow:0 6px 20px rgba(0,0,0,.4)}',
-    '.muse-flow-chip.err{border-left-color:#ff5c5c}',
+    '.muse-attach-btn .muse-attach-caret{width:10px;height:10px;margin-left:3px;margin-right:-2px;opacity:.6}',
+    // When no "+" exists on the page (new layout) Flow still needs an entry
+    // point: the same pill, same style, sitting before the mic / send button.
+    '.muse-attach-btn.is-own-slot{margin-right:6px}',
+    // Primary menu and sub-menus share one surface.
+    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#121218;border:1px solid #26262e;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#f2f2f5;font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;padding:6px}',
+    '.muse-menu.is-sub{width:320px}',
+    '.muse-menu.is-editor{width:360px}',
+    '.muse-menu-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer;color:#f2f2f5}',
+    '.muse-menu-item:hover,.muse-menu-item:focus-visible{background:#1c1c24;outline:none}',
+    '.muse-menu-item:focus-visible{box-shadow:inset 0 0 0 2px rgba(255,255,255,.55)}',
+    '.muse-menu-item[aria-disabled="true"]{opacity:.45;cursor:default}',
+    '.muse-menu-item[aria-disabled="true"]:hover{background:none}',
+    '.muse-menu-ico{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;color:#e6e6ea}',
+    '.muse-menu-ico svg{width:15px;height:15px}',
+    '.muse-menu-item .ti{font-weight:600;font-size:13.5px;display:block}',
+    '.muse-menu-item .de{color:#9a9aa5;font-size:12px;margin-top:1px;display:block}',
+    '.muse-menu-item .chev{margin-left:auto;flex:0 0 auto;width:14px;height:14px;color:#9a9aa5}',
+    '.muse-menu-item .chev svg{width:14px;height:14px;display:block}',
+    '.muse-menu-item .kbd{margin-left:auto;font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#9a9aa5;background:#1e1e26;border:1px solid #2c2c36;border-radius:6px;padding:3px 6px}',
+    '.muse-menu-sep{height:1px;background:#1e1e26;margin:6px 4px}',
+    '.muse-menu-head{display:flex;align-items:center;gap:8px;padding:10px 10px 6px}',
+    '.muse-menu-head .back{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:7px;background:none;color:#9a9aa5;cursor:pointer;padding:0}',
+    '.muse-menu-head .back:hover{background:#1c1c24;color:#f2f2f5}',
+    '.muse-menu-head .back svg{width:14px;height:14px;display:block}',
+    '.muse-menu-head .t{font-weight:700;font-size:13.5px}',
+    '.muse-menu-head .x{margin-left:auto;background:none;border:0;color:#9a9aa5;font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:8px}',
+    '.muse-menu-head .x:hover{color:#f2f2f5;background:#1e1e26}',
+    '.muse-menu-status{padding:0 10px 8px;color:#9a9aa5;font-size:12px}',
+    '.muse-menu-status b{color:#f2f2f5;font-weight:600}',
+    '.muse-menu-foot{padding:8px 12px 8px;color:#9a9aa5;font-size:11.5px;border-top:1px solid #1e1e26;margin:6px -6px -6px}',
+    '.muse-menu-empty{padding:10px 12px;color:#9a9aa5;font-size:12.5px}',
+    // Routine monogram: neutral tile, no colour.
+    '.muse-menu-item .mono{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.08);color:#f2f2f5;display:flex;align-items:center;justify-content:center;font:700 11px/1 -apple-system,"Segoe UI",Roboto,sans-serif}',
+    '.muse-menu-item .tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;border:1px solid #2c2c36;color:#9a9aa5;font-size:10.5px;font-weight:600;vertical-align:1px}',
+    '.muse-menu-item.is-running .ti::after{content:" · corriendo";color:#9a9aa5;font-weight:500}',
+    // Editor (inside the menu): tiny form, same surface.
+    '.muse-editor{padding:6px 10px 10px}',
+    '.muse-editor label{display:block;margin:8px 0 4px;color:#9a9aa5;font-size:11.5px;font-weight:600;letter-spacing:.02em}',
+    '.muse-editor input[type=text],.muse-editor textarea{width:100%;box-sizing:border-box;background:#0b0b0f;border:1px solid #26262e;border-radius:9px;color:#f2f2f5;font:13px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 10px;outline:none;resize:vertical}',
+    '.muse-editor input[type=text]:focus,.muse-editor textarea:focus{border-color:rgba(255,255,255,.4)}',
+    '.muse-editor textarea{min-height:92px}',
+    '.muse-editor .row{display:flex;align-items:center;gap:8px;margin-top:10px}',
+    '.muse-editor .chk{display:inline-flex;align-items:center;gap:7px;color:#f2f2f5;font-size:12.5px;cursor:pointer}',
+    '.muse-editor .chk input{width:14px;height:14px;accent-color:#f2f2f5}',
+    '.muse-editor .err{color:#ff6b6b;font-size:12px;margin-top:8px;white-space:pre-wrap}',
+    '.muse-editor .hint{color:#9a9aa5;font-size:11.5px;margin-top:6px}',
+    '.muse-btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:999px;border:1px solid #2c2c36;background:#1e1e26;color:#f2f2f5;font:600 12.5px/1 -apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}',
+    '.muse-btn:hover{background:#26262f;border-color:#3a3a45}',
+    '.muse-btn:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}',
+    '.muse-btn.primary{background:#f2f2f5;color:#0b0b0f;border-color:#f2f2f5}',
+    '.muse-btn.primary:hover{background:#ffffff}',
+    '.muse-btn.danger{color:#ff6b6b;border-color:rgba(255,107,107,.35)}',
+    '.muse-btn.danger:hover{background:rgba(255,107,107,.08)}',
+    '.muse-btn.icon{width:32px;padding:0;color:#9a9aa5}',
+    '.muse-btn.icon:hover{color:#f2f2f5}',
+    '.muse-editor .actions{display:flex;gap:8px;margin-top:12px}',
+    '.muse-editor .actions .spacer{flex:1}',
+    // Status chip above the composer while a flow runs.
+    '.muse-flow-chip{display:flex;align-items:center;gap:8px;background:#121218;border:1px solid #26262e;border-left:3px solid #f2f2f5;border-radius:10px;color:#f2f2f5;font:13px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 10px;margin:0 0 8px;box-shadow:0 6px 20px rgba(0,0,0,.4)}',
+    '.muse-flow-chip.err{border-left-color:#ff6b6b}',
     '.muse-flow-chip .tx{flex:1;min-width:0}',
     '.muse-flow-chip .muted{color:#9a9aa5;font-size:12px}',
     '.muse-flow-chip button{flex:0 0 auto;background:#1e1e26;border:1px solid #2c2c36;color:#f2f2f5;border-radius:8px;padding:6px 10px;font:600 12.5px/1 -apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}',
     '.muse-flow-chip button:hover{background:#26262f}',
-    '.muse-flow-chip button.go{background:#39ff88;color:#04140a;border-color:#39ff88}',
+    '.muse-flow-chip button.go{background:#f2f2f5;color:#0b0b0f;border-color:#f2f2f5}',
     '.muse-flow-chip.flash{animation:muse-flow-flash .5s ease 2}',
-    '@keyframes muse-flow-flash{50%{border-color:#39ff88;box-shadow:0 0 0 3px rgba(57,255,136,.25)}}',
+    '@keyframes muse-flow-flash{50%{border-color:rgba(255,255,255,.7);box-shadow:0 0 0 3px rgba(255,255,255,.18)}}',
   ].join('\n');
 
   function el(doc, tag, className, text) {
@@ -321,133 +374,438 @@
   var ICONS = {
     clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a5.5 5.5 0 0 1-7.78-7.78l9.19-9.19a3.67 3.67 0 0 1 5.19 5.19l-9.2 9.19a1.83 1.83 0 0 1-2.59-2.59l8.49-8.48"/></svg>',
     caret: '<svg class="muse-attach-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    chevRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+    chevLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5z"/><path d="M14 2v6h6"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
     clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>',
-    camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
     plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+    pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
   };
-  function svgIcon(doc, name) {
+  function svgIcon(doc, name, cls) {
     var wrap = doc.createElement('span');
     wrap.setAttribute('aria-hidden', 'true');
+    if (cls) wrap.className = cls;
     wrap.innerHTML = ICONS[name] || '';
     return wrap;
   }
 
+  // ---------- UI (browser only) ----------
+  // One pill in the composer row; its menu is a stack of panes rendered as a
+  // function of state: main -> routines -> editor (and main -> connectors).
+  // Only the top pane lives in the DOM at any time. Going "back" re-renders
+  // the parent pane, so no pane ever holds stale DOM.
   function installFlowUI(config) {
     var doc = global.document;
     var win = global;
     if (!doc || !win) return null;
     if (win.__museFlowInstalled) return win.__museFlow || null;
-    var rawRoutines = mergeRoutines(config.builtIns || [], config.customs || []);
-    var validation = validateFlows({ routines: rawRoutines });
-    var routines = rawRoutines;
-    if (!validation.ok) {
-      console.warn('[muse-flow] rutinas inválidas, se usan solo las válidas:', validation.errors);
-      routines = rawRoutines.filter(function (r) { return r && r.id && r.title && r.prompt; });
-    }
+    var broker = config.broker || null; // { list(), save(routines) }
     var status = config.status || {};
-    var state = { running: null, attached: false, composerFound: false, seenStreaming: false, poll: null };
+    var state = { running: null, attached: false, composerFound: false, seenStreaming: false, poll: null, pane: null, routines: [], routinesSource: null };
+    var routines = [];
+
+    // ----- routines data (profile flows.json via the broker) -----
+    function setRoutines(out) {
+      var list = out && Array.isArray(out.routines) ? out.routines : [];
+      var v = validateFlows({ routines: list });
+      if (!v.ok) console.warn('[muse-flow] rutinas inv\u00e1lidas, se usan solo las v\u00e1lidas:', v.errors);
+      routines = v.ok ? list : list.filter(function (r) { return r && r.id && r.title && r.prompt; });
+      state.routines = routines.map(function (r) { return r.id; });
+      state.routinesSource = out && out.source;
+      if (state.pane === 'routines') renderPane('routines');
+      if (state.pane === 'editor') renderPane('routines');
+    }
+
+    function loadRoutines(cb) {
+      var done = function (out) { setRoutines(out); if (cb) cb(routines); };
+      var fallback = function () { setRoutines({ routines: config.customs || config.builtIns || [], source: 'config' }); if (cb) cb(routines); };
+      if (broker && typeof broker.list === 'function') {
+        try {
+          var res = broker.list();
+          if (res && typeof res.then === 'function') { res.then(done).catch(function () { fallback(); }); return; }
+          done(res || null);
+          return;
+        } catch (e) { /* fall through */ }
+      }
+      fallback();
+    }
+
+    function saveRoutines(next, cb) {
+      var v = validateFlows({ routines: next });
+      if (!v.ok) { if (cb) cb({ ok: false, errors: v.errors }); return; }
+      var applied = function (out) {
+        if (out && out.ok === false) { if (cb) cb(out); return; }
+        setRoutines({ routines: next, source: 'profile' });
+        if (cb) cb({ ok: true, routines: next });
+      };
+      if (broker && typeof broker.save === 'function') {
+        try {
+          var res = broker.save(next);
+          if (res && typeof res.then === 'function') { res.then(applied).catch(function () { cb({ ok: false, errors: ['broker ca\u00eddo'] }); }); return; }
+          applied(res || null);
+          return;
+        } catch (e) { /* fall through */ }
+      }
+      cb({ ok: false, errors: ['sin broker: no se pueden guardar las rutinas'] });
+    }
 
     var style = doc.createElement('style');
     style.setAttribute('data-muse-flow', '1');
     style.textContent = CSS;
     doc.head.appendChild(style);
 
-    var btn = doc.createElement('button');
-    btn.type = 'button';
-    btn.className = 'muse-flow-btn';
-    btn.setAttribute('aria-label', 'Flow: rutinas de un toque');
-    btn.setAttribute('aria-haspopup', 'dialog');
-    btn.title = 'Flow — rutinas de un toque';
-    btn.appendChild(el(doc, 'span', 'muse-flow-bolt', '\u26a1'));
-    btn.appendChild(el(doc, 'span', 'muse-flow-label', 'Flow'));
-
-    var picker = null;
+    var attachBtn = null;      // our pill (owns the whole menu)
+    var paneNode = null;       // the pane currently in the DOM
     var chip = null;
+    var pageAttach = null;     // Meta's original "+" (hidden, still functional)
+    var folderInput = null;    // our own <input webkitdirectory> for "A\u00f1adir carpeta"
+    var editorDraft = null;    // routine being edited (or {} for a new one)
+    var editorErrors = null;
+
+    // ----- pane plumbing -----
+    function closePane() {
+      if (paneNode && paneNode.parentElement) paneNode.parentElement.removeChild(paneNode);
+      paneNode = null;
+      state.pane = null;
+      if (attachBtn) attachBtn.setAttribute('aria-expanded', 'false');
+      try { if (attachBtn) attachBtn.focus(); } catch (e) { /* sin foco */ }
+    }
+
+    function renderPane(kind) {
+      if (paneNode && paneNode.parentElement) paneNode.parentElement.removeChild(paneNode);
+      state.pane = kind;
+      var node = kind === 'main' ? buildMainMenu()
+        : kind === 'routines' ? buildRoutinesPane()
+        : kind === 'editor' ? buildEditorPane()
+        : kind === 'connectors' ? buildConnectorsPane()
+        : null;
+      if (!node) { closePane(); return; }
+      paneNode = node;
+      if (kind === 'main') attachBtn.setAttribute('aria-expanded', 'true');
+      doc.body.appendChild(node);
+      positionPane();
+      var focusable = node.querySelector('.muse-menu-item:not([aria-disabled="true"]), .muse-menu-head .back, .muse-editor input[type=text], .muse-editor textarea');
+      if (focusable) focusable.focus();
+    }
+
+    function positionPane() {
+      if (!attachBtn || !paneNode) return;
+      var r = attachBtn.getBoundingClientRect ? attachBtn.getBoundingClientRect() : { left: 0, top: 0 };
+      paneNode.style.position = 'fixed';
+      paneNode.style.zIndex = '2147483647';
+      var w = paneNode.offsetWidth || 300;
+      paneNode.style.left = Math.max(8, Math.min(r.left, win.innerWidth - w - 8)) + 'px';
+      paneNode.style.bottom = Math.max(8, win.innerHeight - r.top + 8) + 'px';
+    }
+
+    function makeItem(ico, title, desc, onClick, opts) {
+      opts = opts || {};
+      var b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'muse-menu-item' + (opts.running ? ' is-running' : '');
+      b.setAttribute('role', 'menuitem');
+      if (opts.disabled) b.setAttribute('aria-disabled', 'true');
+      if (opts.mono) b.appendChild(el(doc, 'span', 'mono', opts.mono));
+      else {
+        var iw = el(doc, 'span', 'muse-menu-ico');
+        iw.appendChild(svgIcon(doc, ico));
+        b.appendChild(iw);
+      }
+      var wrap = doc.createElement('span');
+      wrap.appendChild(el(doc, 'span', 'ti', title));
+      if (desc) wrap.appendChild(el(doc, 'span', 'de', desc));
+      if (opts.tag) wrap.appendChild(el(doc, 'span', 'tag', opts.tag));
+      b.appendChild(wrap);
+      if (opts.chev) b.appendChild(svgIcon(doc, 'chevRight', 'chev'));
+      b.addEventListener('click', function (e) {
+        if (opts.disabled) { e.preventDefault(); return; }
+        if (opts.chev) { e.preventDefault(); opts.chev(); return; }
+        closePane();
+        onClick();
+      });
+      return b;
+    }
+
+    function makeHead(title, back) {
+      var head = doc.createElement('div');
+      head.className = 'muse-menu-head';
+      if (back) {
+        var backBtn = el(doc, 'button', 'back');
+        backBtn.type = 'button';
+        backBtn.setAttribute('aria-label', 'Volver');
+        backBtn.appendChild(svgIcon(doc, 'chevLeft'));
+        backBtn.addEventListener('click', back);
+        head.appendChild(backBtn);
+      }
+      head.appendChild(el(doc, 'span', 't', title));
+      var x = el(doc, 'button', 'x', '\u00d7');
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Cerrar');
+      x.addEventListener('click', closePane);
+      head.appendChild(x);
+      return head;
+    }
 
     function statusLine() {
       var parts = [];
       var turn = status.turn || {};
-      if (turn.active) parts.push('Turno: <b>activo · ' + formatRemaining(turn.remainingMs) + '</b>');
-      else parts.push('Turno: apagado');
+      parts.push(turn.active ? 'Turno: <b>activo \u00b7 ' + formatRemaining(turn.remainingMs) + '</b>' : 'Turno: apagado');
       var fl = status.flow || {};
-      if (fl.active) parts.push('Flow daemon: <b>activo (' + (fl.scope || 'write') + ') · ' + formatRemaining(fl.remainingMs) + '</b>');
-      else parts.push('Flow daemon: apagado');
-      return parts.join(' &nbsp;·&nbsp; ');
+      parts.push(fl.active ? 'Flow daemon: <b>activo (' + (fl.scope || 'write') + ') \u00b7 ' + formatRemaining(fl.remainingMs) + '</b>' : 'Flow daemon: apagado');
+      return parts.join(' &nbsp;\u00b7&nbsp; ');
     }
 
-    function closePicker() {
-      if (picker && picker.parentElement) picker.parentElement.removeChild(picker);
-      picker = null;
-      try { btn.focus(); } catch (e) { /* sin foco disponible */ }
+    // ----- main menu -----
+    function buildMainMenu() {
+      var menu = doc.createElement('div');
+      menu.className = 'muse-menu';
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', 'A\u00f1adir al mensaje');
+      menu.appendChild(makeItem('file', 'A\u00f1adir archivo adjunto', 'Im\u00e1genes, PDF, texto, c\u00f3digo\u2026', function () {
+        var target = findFileInput(doc);
+        if (target && target.click) { target.click(); return; }
+        var fallback = findAttachButton(doc, findComposer(doc));
+        if (fallback) fallback.click();
+        else showChip('error', 'No encontr\u00e9 el selector de archivos de Muse.');
+      }));
+      menu.appendChild(makeItem('folder', 'A\u00f1adir carpeta', 'Todos los archivos de una carpeta, con subcarpetas', function () {
+        try {
+          if (!folderInput) {
+            folderInput = doc.createElement('input');
+            folderInput.type = 'file';
+            folderInput.setAttribute('webkitdirectory', '');
+            folderInput.setAttribute('multiple', '');
+            folderInput.style.display = 'none';
+            folderInput.addEventListener('change', function () {
+              var files = Array.prototype.slice.call(folderInput.files || []);
+              if (!files.length) return;
+              var target = findFileInput(doc);
+              if (!injectFiles(target, files, win)) showChip('error', 'No pude entregar la carpeta a Muse (' + files.length + ' archivos).');
+              folderInput.value = '';
+            });
+            doc.body.appendChild(folderInput);
+          }
+          folderInput.click();
+        } catch (e) { showChip('error', 'No pude abrir el selector de carpeta.'); }
+      }));
+      menu.appendChild(makeItem('clipboard', 'Pegar desde el portapapeles', 'La imagen que copiaste, sin guardarla antes', function () {
+        var nav = win.navigator || {};
+        var read = nav.clipboard && nav.clipboard.read;
+        if (!read) { showChip('error', 'El portapapeles no est\u00e1 disponible en este shell.'); return; }
+        nav.clipboard.read().then(function (items) {
+          var files = [];
+          (items || []).forEach(function (it) {
+            (it.types || []).forEach(function (t) {
+              if (t.indexOf('image/') === 0) {
+                try { files.push(it.getType(t)); } catch (e) { /* tipo no legible */ }
+              }
+            });
+          });
+          if (!files.length) { showChip('error', 'El portapapeles no tiene im\u00e1genes. Copia una y vuelve a intentar.'); return; }
+          return Promise.all(files).then(function (resolved) {
+            if (!injectFiles(findFileInput(doc), resolved, win)) showChip('error', 'No pude pegar la imagen en Muse.');
+          });
+        }).catch(function () { showChip('error', 'No pude leer el portapapeles (permiso denegado).'); });
+      }));
+      menu.appendChild(el(doc, 'div', 'muse-menu-sep'));
+      menu.appendChild(makeItem('plug', 'Conectores', 'Gmail, Drive, GitHub\u2026', function () {}, { disabled: true, chev: function () { renderPane('connectors'); } }));
+      var runningTitle = state.running ? state.running.title : null;
+      menu.appendChild(makeItem('bolt', 'Rutinas Flow', runningTitle ? runningTitle + ' \u00b7 corriendo' : 'Prompts de un toque, editables', function () {}, { chev: function () { renderPane('routines'); }, running: !!state.running }));
+      menu.appendChild(el(doc, 'div', 'muse-menu-foot', 'Todo lo que a\u00f1ades o ejecutas pasa por el chat de Muse, como si lo escribieras t\u00fa.'));
+      return menu;
     }
 
-    function openPicker() {
-      if (state.running) { flashChip(); return; }
-      closePicker();
-      picker = doc.createElement('div');
-      picker.className = 'muse-flow-picker';
-      picker.setAttribute('role', 'dialog');
-      picker.setAttribute('aria-label', 'Rutinas Flow');
-      var header = doc.createElement('header');
-      header.appendChild(el(doc, 'span', 't', '\u26a1 Flow'));
-      var closeBtn = el(doc, 'button', 'x', '\u00d7');
-      closeBtn.type = 'button';
-      closeBtn.setAttribute('aria-label', 'Cerrar');
-      closeBtn.addEventListener('click', closePicker);
-      header.appendChild(closeBtn);
-      picker.appendChild(header);
-      var statusDiv = el(doc, 'div', 'muse-flow-status');
+    // ----- Conectores pane (honest placeholder) -----
+    function buildConnectorsPane() {
+      var pane = doc.createElement('div');
+      pane.className = 'muse-menu is-sub';
+      pane.setAttribute('role', 'menu');
+      pane.setAttribute('aria-label', 'Conectores');
+      pane.appendChild(makeHead('Conectores', function () { renderPane('main'); }));
+      pane.appendChild(el(doc, 'div', 'muse-menu-empty', 'Pr\u00f3ximamente. El shell a\u00fan no tiene puente a Gmail, Drive o GitHub; cuando lo tenga, cada conector pedir\u00e1 su propio permiso.'));
+      return pane;
+    }
+
+    // ----- routines pane -----
+    function buildRoutinesPane() {
+      var pane = doc.createElement('div');
+      pane.className = 'muse-menu is-sub';
+      pane.setAttribute('role', 'menu');
+      pane.setAttribute('aria-label', 'Rutinas Flow');
+      pane.appendChild(makeHead('Rutinas Flow', function () { renderPane('main'); }));
+      var statusDiv = el(doc, 'div', 'muse-menu-status');
       statusDiv.innerHTML = statusLine();
-      picker.appendChild(statusDiv);
-      var list = el(doc, 'div', 'muse-flow-list');
+      pane.appendChild(statusDiv);
       if (!routines.length) {
-        list.appendChild(el(doc, 'div', 'muse-flow-status', 'Sin rutinas: revisa flows.json'));
+        pane.appendChild(el(doc, 'div', 'muse-menu-empty', 'Sin rutinas. Crea la primera con el bot\u00f3n de abajo.'));
       }
-      var buttons = [];
       routines.forEach(function (r) {
-        var b = doc.createElement('button');
-        b.type = 'button';
-        b.className = 'muse-flow-item';
-        b.setAttribute('data-id', r.id);
-        b.appendChild(el(doc, 'span', 'muse-flow-mono', r.monogram || (r.title || '?').slice(0, 2).toUpperCase()));
-        var wrap = doc.createElement('span');
-        var ti = el(doc, 'span', 'ti', r.title);
-        if (r.needsTurn) ti.appendChild(el(doc, 'span', 'tag', 'turno'));
-        var de = el(doc, 'span', 'de', r.description || '');
-        de.style.display = 'block';
-        wrap.appendChild(ti);
-        wrap.appendChild(de);
-        b.appendChild(wrap);
-        b.addEventListener('click', function () { runRoutine(b.getAttribute('data-id')); });
-        list.appendChild(b);
-        buttons.push(b);
+        var item = makeItem(null, r.title, r.description || '', function () { runRoutine(r.id); }, { mono: r.monogram || (r.title || '?').slice(0, 2).toUpperCase(), tag: r.needsTurn ? 'turno' : null, running: state.running && state.running.id === r.id });
+        item.setAttribute('data-id', r.id);
+        pane.appendChild(item);
       });
-      buttons.forEach(function (b, i) {
-        b.addEventListener('keydown', function (e) {
-          if (e.key === 'ArrowDown') { e.preventDefault(); var n = buttons[(i + 1) % buttons.length]; if (n) n.focus(); }
-          else if (e.key === 'ArrowUp') { e.preventDefault(); var p = buttons[(i - 1 + buttons.length) % buttons.length]; if (p) p.focus(); }
-          else if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+      pane.appendChild(el(doc, 'div', 'muse-menu-sep'));
+      var editItem = makeItem('pencil', 'Editar rutinas…', 'Añadir, cambiar o quitar', function () { renderPane('editor'); });
+      editItem.setAttribute('data-muse-action', 'open-editor');
+      pane.appendChild(editItem);
+      pane.appendChild(el(doc, 'div', 'muse-menu-foot', 'Se ejecutan en el chat: recibos, aprobaciones y undo como si lo escribieras t\u00fa.'));
+      return pane;
+    }
+
+    // ----- editor pane -----
+    function buildEditorPane() {
+      var pane = doc.createElement('div');
+      pane.className = 'muse-menu is-sub is-editor';
+      pane.setAttribute('role', 'dialog');
+      pane.setAttribute('aria-label', 'Editar rutinas');
+      pane.appendChild(makeHead(editorDraft ? (editorDraft.id ? 'Editar rutina' : 'Nueva rutina') : 'Editar rutinas', function () { editorDraft = null; editorErrors = null; renderPane('routines'); }));
+
+      if (editorDraft) {
+        pane.appendChild(buildRoutineForm());
+        return pane;
+      }
+
+      var body = el(doc, 'div', 'muse-editor');
+      var list = el(doc, 'div', 'muse-editor-list');
+      routines.forEach(function (r) {
+        var row = el(doc, 'div', 'muse-editor-row');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:9px';
+        row.appendChild(el(doc, 'span', 'ti', r.title));
+        var spacer = el(doc, 'span', '');
+        spacer.style.cssText = 'flex:1';
+        row.appendChild(spacer);
+        var edit = el(doc, 'button', 'muse-btn icon');
+        edit.type = 'button';
+        edit.setAttribute('aria-label', 'Editar ' + r.title);
+        edit.setAttribute('data-muse-action', 'edit');
+        edit.title = 'Editar';
+        edit.appendChild(svgIcon(doc, 'pencil'));
+        edit.addEventListener('click', function () { editorDraft = { id: r.id, monogram: r.monogram || '', title: r.title, description: r.description || '', prompt: r.prompt, needsTurn: !!r.needsTurn }; renderPane('editor'); });
+        row.appendChild(edit);
+        var del = el(doc, 'button', 'muse-btn icon');
+        del.type = 'button';
+        del.setAttribute('aria-label', 'Eliminar ' + r.title);
+        del.setAttribute('data-muse-action', 'delete');
+        del.title = 'Eliminar';
+        del.appendChild(svgIcon(doc, 'trash'));
+        del.addEventListener('click', function () {
+          saveRoutines(routines.filter(function (x) { return x.id !== r.id; }), function (res) {
+            if (!res.ok) showChip('error', 'No pude eliminar la rutina: ' + (res.errors || []).join(', '));
+            else renderPane('editor');
+          });
+        });
+        row.appendChild(del);
+        list.appendChild(row);
+      });
+      body.appendChild(list);
+
+      var add = el(doc, 'button', 'muse-btn');
+      add.type = 'button';
+      add.setAttribute('data-muse-action', 'new-routine');
+      add.appendChild(svgIcon(doc, 'plus'));
+      add.appendChild(el(doc, 'span', '', 'Nueva rutina'));
+      add.addEventListener('click', function () {
+        editorDraft = { id: '', monogram: '', title: '', description: '', prompt: '', needsTurn: false };
+        editorErrors = null;
+        renderPane('editor');
+      });
+      var addRow = el(doc, 'div', '');
+      addRow.style.cssText = 'display:flex;justify-content:flex-end;margin:8px 0 2px';
+      addRow.appendChild(add);
+      body.appendChild(addRow);
+
+      pane.appendChild(body);
+      pane.appendChild(el(doc, 'div', 'muse-menu-foot', 'Se guardan en ' + (config.flowsPathLabel || 'flows.json del perfil') + '.'));
+      return pane;
+    }
+    // ----- routine form (editing one routine inside the editor pane) -----
+    function fieldRow(labelText, inputNode, hint) {
+      var wrap = doc.createElement('div');
+      wrap.appendChild(el(doc, 'label', '', labelText));
+      wrap.appendChild(inputNode);
+      if (hint) wrap.appendChild(el(doc, 'div', 'hint', hint));
+      return wrap;
+    }
+
+    function buildRoutineForm() {
+      var d = editorDraft || { id: '', monogram: '', title: '', description: '', prompt: '', needsTurn: false };
+      var form = el(doc, 'div', 'muse-editor');
+      var title = doc.createElement('input');
+      title.type = 'text';
+      title.value = d.title || '';
+      title.setAttribute('placeholder', 'Nombre de la rutina');
+      var mono = doc.createElement('input');
+      mono.type = 'text';
+      mono.value = d.monogram || '';
+      mono.setAttribute('placeholder', 'CI');
+      mono.style.cssText = 'width:64px';
+      var desc = doc.createElement('input');
+      desc.type = 'text';
+      desc.value = d.description || '';
+      desc.setAttribute('placeholder', 'Qu\u00e9 hace (una l\u00ednea)');
+      var prompt = doc.createElement('textarea');
+      prompt.value = d.prompt || '';
+      prompt.setAttribute('placeholder', 'El prompt que se escribe en el chat\u2026');
+      var turn = doc.createElement('input');
+      turn.type = 'checkbox';
+      turn.checked = !!d.needsTurn;
+      var turnLabel = doc.createElement('label');
+      turnLabel.className = 'chk';
+      turnLabel.appendChild(turn);
+      turnLabel.appendChild(el(doc, 'span', '', 'Necesita turno (pide "Aprobar todo este turno")'));
+
+      form.appendChild(fieldRow('Nombre', title));
+      form.appendChild(fieldRow('Monograma (opcional)', mono, '2 o 3 letras del chip; vac\u00edo = iniciales del nombre.'));
+      form.appendChild(fieldRow('Descripci\u00f3n', desc));
+      form.appendChild(fieldRow('Prompt', prompt));
+      form.appendChild(fieldRow('', turnLabel));
+
+      if (editorErrors && editorErrors.length) {
+        form.appendChild(el(doc, 'div', 'err', editorErrors.join('\n')));
+      }
+
+      var actions = el(doc, 'div', 'actions');
+      var cancel = el(doc, 'button', 'muse-btn', 'Cancelar');
+      cancel.type = 'button';
+      cancel.setAttribute('data-muse-action', 'cancel');
+      cancel.addEventListener('click', function () { editorDraft = null; editorErrors = null; renderPane('routines'); });
+      var spacer = el(doc, 'span', 'spacer');
+      var save = el(doc, 'button', 'muse-btn primary', d.id ? 'Guardar' : 'Crear');
+      save.type = 'button';
+      save.setAttribute('data-muse-action', 'save');
+      save.addEventListener('click', function () {
+        var candidate = {
+          id: d.id || slugify(title.value || d.title || ''),
+          monogram: mono.value,
+          title: title.value,
+          description: desc.value,
+          prompt: prompt.value,
+          needsTurn: turn.checked,
+        };
+        var n = normalizeRoutine(candidate);
+        if (!n.ok) { editorDraft = candidate; editorErrors = n.errors; renderPane('editor'); return; }
+        var isNew = !d.id;
+        var next = isNew ? routines.concat([n.routine]) : routines.map(function (r) { return r.id === d.id ? n.routine : r; });
+        saveRoutines(next, function (res) {
+          if (!res.ok) { editorDraft = candidate; editorErrors = res.errors || ['no se pudo guardar']; renderPane('editor'); return; }
+          editorDraft = null;
+          editorErrors = null;
+          renderPane('routines');
         });
       });
-      picker.appendChild(list);
-      picker.appendChild(el(doc, 'div', 'muse-flow-foot', 'Las rutinas se ejecutan en el chat. Todo queda en recibos y se puede deshacer. Rutinas propias en ~/.config/muse-desktop/flows.json'));
-      picker.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closePicker(); } });
-      doc.body.appendChild(picker);
-      positionPicker();
-      var first = picker.querySelector('.muse-flow-item');
-      if (first) first.focus();
+      actions.appendChild(cancel);
+      actions.appendChild(spacer);
+      actions.appendChild(save);
+      form.appendChild(actions);
+      return form;
     }
 
-    function positionPicker() {
-      if (!picker) return;
-      var r = btn.getBoundingClientRect ? btn.getBoundingClientRect() : { left: 0, bottom: 0, top: 0 };
-      picker.style.position = 'fixed';
-      picker.style.left = Math.max(8, Math.min(r.left, win.innerWidth - 356)) + 'px';
-      picker.style.bottom = Math.max(8, win.innerHeight - r.top + 8) + 'px';
-    }
-
+    // ----- status chip (above the composer while a flow runs) -----
     function showChip(kind, html, actions) {
       hideChip();
       chip = doc.createElement('div');
@@ -489,6 +847,7 @@
       chip.classList.add('flash');
     }
 
+    // ----- running a routine -----
     function stopPolling() { if (state.poll) { clearInterval(state.poll); state.poll = null; } }
 
     function finishFlow(outcome) {
@@ -497,11 +856,8 @@
       stopPolling();
       state.running = null;
       state.seenStreaming = false;
-      btn.classList.remove('is-running');
-      var label = btn.querySelector('.muse-flow-label');
-      if (label) label.textContent = 'Flow';
       if (outcome === 'done') {
-        showChip('done', '<b>Flow terminado:</b> ' + escapeHtml(title) + '<br><span class="muted">Si algo cambió archivos, puedes deshacerlo.</span>', [
+        showChip('done', '<b>Flow terminado:</b> ' + escapeHtml(title) + '<br><span class="muted">Si algo cambi\u00f3 archivos, puedes deshacerlo.</span>', [
           { label: 'Deshacer', primary: true, onClick: function () { requestUndo(id, title); } },
         ]);
       }
@@ -509,19 +865,18 @@
 
     function requestUndo(id, title) {
       var composer = findComposer(doc);
-      if (!composer) { showChip('error', 'No encontré el cuadro de texto para pedir el deshacer.'); return; }
-      if (!setComposerText(composer, undoRequestText(title), win)) { showChip('error', 'No pude escribir la petición de deshacer.'); return; }
+      if (!composer) { showChip('error', 'No encontr\u00e9 el cuadro de texto para pedir el deshacer.'); return; }
+      if (!setComposerText(composer, undoRequestText(title), win)) { showChip('error', 'No pude escribir la petici\u00f3n de deshacer.'); return; }
       submitComposer(composer, doc, win);
-      showChip('done', 'Petición de deshacer enviada — revisa el chat.');
+      showChip('done', 'Petici\u00f3n de deshacer enviada \u2014 revisa el chat.');
     }
 
     function runRoutine(id) {
       var routine = null;
       routines.forEach(function (r) { if (r.id === id) routine = r; });
       if (!routine) return false;
-      closePicker();
       var composer = findComposer(doc);
-      if (!composer) { showChip('error', 'No encontré el cuadro de texto. Recarga la página y vuelve a intentar.'); return false; }
+      if (!composer) { showChip('error', 'No encontr\u00e9 el cuadro de texto. Recarga la p\u00e1gina y vuelve a intentar.'); return false; }
       if (!setComposerText(composer, buildRoutinePrompt(routine), win)) {
         showChip('error', 'No pude escribir en el cuadro de texto.');
         return false;
@@ -530,12 +885,10 @@
       if (!res.ok) { showChip('error', 'No pude enviar el mensaje.'); return false; }
       state.running = { id: routine.id, title: routine.title };
       state.seenStreaming = false;
-      btn.classList.add('is-running');
-      var label = btn.querySelector('.muse-flow-label');
-      if (label) label.textContent = routine.title.length > 14 ? routine.title.slice(0, 14) + '…' : routine.title;
-      showChip('running', '<b>Flow corriendo:</b> ' + escapeHtml(routine.title) + '<br><span class="muted">Muse está trabajando en el chat.</span>', [
+      showChip('running', '<b>Flow corriendo:</b> ' + escapeHtml(routine.title) + '<br><span class="muted">Muse est\u00e1 trabajando en el chat.</span>', [
         { label: 'Parar', onClick: function () { var s = findStopButton(doc); if (s) s.click(); } },
       ]);
+      if (state.pane === 'routines') renderPane('routines');
       var waitedMs = 0;
       state.poll = setInterval(function () {
         if (!state.running) { stopPolling(); return; }
@@ -543,250 +896,137 @@
         var stop = findStopButton(doc);
         if (stop) state.seenStreaming = true;
         else if (state.seenStreaming) { finishFlow('done'); return; }
-        if (waitedMs > 10 * 60 * 1000) { stopPolling(); showChip('done', '<b>Flow:</b> ' + escapeHtml(routine.title) + ' — lleva más de 10 min; si terminó, deshaz desde el chat.'); state.running = null; btn.classList.remove('is-running'); if (label) label.textContent = 'Flow'; }
+        if (waitedMs > 10 * 60 * 1000) { stopPolling(); showChip('done', '<b>Flow:</b> ' + escapeHtml(routine.title) + ' \u2014 lleva m\u00e1s de 10 min; si termin\u00f3, deshaz desde el chat.'); state.running = null; }
       }, 700);
       return true;
     }
 
-    // ---------- attach menu (replaces the page's ghost "+" with an AutoClaw-style list) ----------
-    var attachBtn = null;      // our pill (owns the menu)
-    var attachMenu = null;     // the open list
-    var pageAttach = null;     // Meta's original "+" (hidden, still functional)
-    var fileInput = null;      // Meta's hidden <input type=file>
-    var folderInput = null;    // our own <input webkitdirectory> for "Añadir carpeta"
-
-    function closeAttachMenu() {
-      if (attachMenu && attachMenu.parentElement) attachMenu.parentElement.removeChild(attachMenu);
-      attachMenu = null;
-      if (attachBtn) attachBtn.setAttribute('aria-expanded', 'false');
-    }
-
-    function positionAttachMenu() {
-      if (!attachMenu || !attachBtn) return;
-      var r = attachBtn.getBoundingClientRect ? attachBtn.getBoundingClientRect() : { left: 0, top: 0 };
-      attachMenu.style.left = Math.max(8, Math.min(r.left, win.innerWidth - 308)) + 'px';
-      attachMenu.style.bottom = Math.max(8, win.innerHeight - r.top + 8) + 'px';
-    }
-
-    function makeAttachItem(ico, title, desc, onClick, opts) {
-      opts = opts || {};
-      var b = doc.createElement('button');
-      b.type = 'button';
-      b.className = 'muse-attach-item';
-      b.setAttribute('role', 'menuitem');
-      if (opts.disabled) b.setAttribute('aria-disabled', 'true');
-      var iw = el(doc, 'span', 'muse-attach-ico');
-      iw.appendChild(svgIcon(doc, ico));
-      b.appendChild(iw);
-      var wrap = doc.createElement('span');
-      wrap.appendChild(el(doc, 'span', 'ti', title));
-      if (desc) wrap.appendChild(el(doc, 'span', 'de', desc));
-      b.appendChild(wrap);
-      if (opts.kbd) b.appendChild(el(doc, 'span', 'kbd', opts.kbd));
-      b.addEventListener('click', function (e) {
-        if (opts.disabled) { e.preventDefault(); return; }
-        closeAttachMenu();
-        onClick();
-      });
-      return b;
-    }
-
-    function openAttachMenu() {
-      closeAttachMenu();
-      closePicker();
-      // Resolve lazily: the composer may have been re-rendered since install.
-      pageAttach = findAttachButton(doc, findComposer(doc));
-      fileInput = findFileInput(doc);
-      attachMenu = doc.createElement('div');
-      attachMenu.className = 'muse-attach-menu';
-      attachMenu.setAttribute('role', 'menu');
-      attachMenu.setAttribute('aria-label', 'A\u00f1adir al mensaje');
-      attachMenu.style.position = 'fixed';
-      attachMenu.style.zIndex = '2147483647';
-
-      // 1) A\u00f1adir archivo adjunto \u2192 the page's own picker (GNOME via Electron). This is
-      //    exactly what the original "+" did; we only route the click through the menu.
-      attachMenu.appendChild(makeAttachItem('file', 'A\u00f1adir archivo adjunto', 'Im\u00e1genes, PDF, texto, c\u00f3digo\u2026', function () {
-        var target = findFileInput(doc);
-        if (target && target.click) { target.click(); return; }
-        var fallback = findAttachButton(doc, findComposer(doc));
-        if (fallback) fallback.click();
-        else showChip('error', 'No encontr\u00e9 el selector de archivos de Muse.');
-      }, { kbd: '' }));
-
-      // 2) A\u00f1adir carpeta \u2192 our own webkitdirectory input; every file is handed to the
-      //    page's input via DataTransfer so Meta's upload path sees them normally.
-      attachMenu.appendChild(makeAttachItem('folder', 'A\u00f1adir carpeta', 'Todos los archivos de una carpeta, con subcarpetas', function () {
-        try {
-          if (!folderInput) {
-            folderInput = doc.createElement('input');
-            folderInput.type = 'file';
-            folderInput.setAttribute('webkitdirectory', '');
-            folderInput.setAttribute('multiple', '');
-            folderInput.style.display = 'none';
-            folderInput.addEventListener('change', function () {
-              var files = Array.prototype.slice.call(folderInput.files || []);
-              if (!files.length) return;
-              var target = findFileInput(doc);
-              if (!injectFiles(target, files, win)) showChip('error', 'No pude entregar la carpeta a Muse (' + files.length + ' archivos).');
-              folderInput.value = '';
-            });
-            doc.body.appendChild(folderInput);
-          }
-          folderInput.click();
-        } catch (e) { showChip('error', 'No pude abrir el selector de carpeta.'); }
-      }));
-
-      // 3) Pegar imagen del portapapeles \u2192 read the clipboard, hand any image to the page.
-      attachMenu.appendChild(makeAttachItem('clipboard', 'Pegar desde el portapapeles', 'La imagen que copiaste, sin guardarla antes', function () {
-        var nav = win.navigator || {};
-        var read = nav.clipboard && nav.clipboard.read;
-        if (!read) { showChip('error', 'El portapapeles no est\u00e1 disponible en este shell.'); return; }
-        nav.clipboard.read().then(function (items) {
-          var files = [];
-          (items || []).forEach(function (it) {
-            (it.types || []).forEach(function (t) {
-              if (t.indexOf('image/') === 0) {
-                try { files.push(it.getType(t)); } catch (e) { /* tipo no legible */ }
-              }
-            });
-          });
-          if (!files.length) { showChip('error', 'El portapapeles no tiene im\u00e1genes. Copia una y vuelve a intentar.'); return; }
-          return Promise.all(files).then(function (resolved) {
-            if (!injectFiles(findFileInput(doc), resolved, win)) showChip('error', 'No pude pegar la imagen en Muse.');
-          });
-        }).catch(function () { showChip('error', 'No pude leer el portapapeles (permiso denegado).'); });
-      }, { kbd: '' }));
-
-      attachMenu.appendChild(el(doc, 'div', 'muse-attach-sep'));
-
-      // 4) Conectores \u2192 placeholder honesto: the shell has no connector bridge yet.
-      attachMenu.appendChild(makeAttachItem('plug', 'Conectores', 'Pr\u00f3ximamente: Gmail, Drive, GitHub\u2026', function () {}, { disabled: true }));
-
-      attachMenu.appendChild(el(doc, 'div', 'muse-attach-foot', 'Todo lo que a\u00f1adas se env\u00eda por el chat de Muse, como si lo adjuntaras con el + original.'));
-
-      doc.body.appendChild(attachMenu);
-      positionAttachMenu();
-      attachBtn.setAttribute('aria-expanded', 'true');
-      var first = attachMenu.querySelector('.muse-attach-item:not([aria-disabled="true"])');
-      if (first) first.focus();
-    }
-
-    function installAttachMenu() {
+    // ----- installing the pill in the composer row -----
+    function installPill() {
       var composer = findComposer(doc);
       if (!composer) return false;
       pageAttach = findAttachButton(doc, composer);
-      fileInput = findFileInput(doc);
-      if (!pageAttach) return false;           // the page has no "+" (new layout): leave it alone
-      if (attachBtn && attachBtn.isConnected) return true; // already in place
-      if (pageAttach.getAttribute('data-muse-flow-hidden') !== '1') {
-        // Hide, never remove: React still owns the node and its handlers.
-        pageAttach.style.setProperty('display', 'none', 'important');
-        pageAttach.setAttribute('data-muse-flow-hidden', '1');
-        pageAttach.setAttribute('tabindex', '-1');
-        pageAttach.setAttribute('aria-hidden', 'true');
-      }
+      if (attachBtn && attachBtn.isConnected) return true;
       attachBtn = doc.createElement('button');
       attachBtn.type = 'button';
       attachBtn.className = 'muse-attach-btn';
       attachBtn.setAttribute('aria-label', 'A\u00f1adir al mensaje');
       attachBtn.setAttribute('aria-haspopup', 'menu');
       attachBtn.setAttribute('aria-expanded', 'false');
-      attachBtn.title = 'A\u00f1adir \u2014 archivos, carpeta o portapapeles';
+      attachBtn.title = 'A\u00f1adir \u2014 archivos, carpeta, portapapeles o rutinas Flow';
       attachBtn.appendChild(svgIcon(doc, 'clip'));
       attachBtn.appendChild(svgIcon(doc, 'caret'));
       attachBtn.addEventListener('click', function (e) {
         e.preventDefault();
-        if (attachMenu) { closeAttachMenu(); return; }
-        openAttachMenu();
+        if (state.pane) { closePane(); return; }
+        openMenu();
       });
       attachBtn.addEventListener('keydown', function (e) {
-        if (e.key === 'ArrowDown') { e.preventDefault(); if (!attachMenu) openAttachMenu(); }
-        else if (e.key === 'Escape') { closeAttachMenu(); }
+        if (e.key === 'ArrowDown') { e.preventDefault(); if (!state.pane) openMenu(); }
+        else if (e.key === 'Escape') closePane();
       });
-      try {
-        // Sit exactly where Meta's "+" was, so the layout does not shift.
-        if (pageAttach.parentElement) pageAttach.parentElement.insertBefore(attachBtn, pageAttach.nextSibling);
-        else return false;
-      } catch (e) { attachBtn = null; return false; }
-      return true;
-    }
-
-    doc.addEventListener('keydown', function (e) {
-      if (!attachMenu) return;
-      var items = Array.prototype.slice.call(attachMenu.querySelectorAll('.muse-attach-item'));
-      var idx = items.indexOf(doc.activeElement);
-      if (e.key === 'ArrowDown') { e.preventDefault(); items[(idx + 1) % items.length].focus(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(idx - 1 + items.length) % items.length].focus(); }
-      else if (e.key === 'Escape') { e.preventDefault(); closeAttachMenu(); if (attachBtn) attachBtn.focus(); }
-    });
-    doc.addEventListener('click', function (e) {
-      if (!attachMenu) return;
-      if (attachMenu.contains(e.target) || (attachBtn && attachBtn.contains(e.target))) return;
-      closeAttachMenu();
-    });
-    win.addEventListener('resize', function () { if (attachMenu) positionAttachMenu(); });
-
-    function attach() {
-      installAttachMenu();
-      var composer = findComposer(doc);
-      state.composerFound = !!composer;
-      if (!composer) { state.attached = false; return false; }
-      if (btn.isConnected) { state.attached = true; return true; }
       var row = closestButtonRow(composer);
-      if (!row) { state.attached = false; return false; }
       var mic = findMicButton(row);
       var send = findSendButton(row);
-      // Never squeeze Flow between Meta's "+" and the textarea: when the
-      // ghost "+" exists, Flow goes to the LEFT of the attach pill so the
-      // row reads [Flow] [+]. Otherwise keep the old mic/send heuristic.
-      var attachPill = attachBtn && attachBtn.isConnected ? attachBtn : null;
       try {
-        if (attachPill && attachPill.parentElement) attachPill.parentElement.insertBefore(btn, attachPill);
-        else if (mic && mic.parentElement) mic.parentElement.insertBefore(btn, mic.nextSibling);
-        else if (send && send.parentElement) send.parentElement.insertBefore(btn, send);
-        else row.appendChild(btn);
-      } catch (e) { state.attached = false; return false; }
-      state.attached = !!btn.isConnected;
-      return state.attached;
+        if (pageAttach && pageAttach.parentElement) {
+          // Meta's "+" exists: take its exact place. Hide, never remove (React
+          // owns the node); our pill replaces it in the same position.
+          if (pageAttach.getAttribute('data-muse-flow-hidden') !== '1') {
+            pageAttach.style.setProperty('display', 'none', 'important');
+            pageAttach.setAttribute('data-muse-flow-hidden', '1');
+            pageAttach.setAttribute('tabindex', '-1');
+            pageAttach.setAttribute('aria-hidden', 'true');
+          }
+          pageAttach.parentElement.insertBefore(attachBtn, pageAttach.nextSibling);
+        } else if (row) {
+          // No "+" on the page (new layout): our pill becomes the leftmost
+          // control of the row, before the mic / send button.
+          attachBtn.classList.add('is-own-slot');
+          if (mic && mic.parentElement) mic.parentElement.insertBefore(attachBtn, mic);
+          else if (send && send.parentElement) send.parentElement.insertBefore(attachBtn, send);
+          else row.appendChild(attachBtn);
+        } else return false;
+      } catch (e) { attachBtn = null; return false; }
+      return attachBtn.isConnected;
     }
 
-    btn.addEventListener('click', function () { if (state.running) { flashChip(); return; } openPicker(); });
+    function openMenu() {
+      closePane();
+      pageAttach = findAttachButton(doc, findComposer(doc));
+      renderPane('main');
+    }
+
+    // Click outside closes the pane; Escape closes (once per pane level is
+    // not worth the complexity: Esc closes the whole menu).
     doc.addEventListener('click', function (e) {
-      if (!picker) return;
-      if (picker.contains(e.target) || btn.contains(e.target)) return;
-      closePicker();
+      if (!state.pane || !paneNode) return;
+      if (paneNode.contains(e.target) || (attachBtn && attachBtn.contains(e.target))) return;
+      closePane();
     });
-    win.addEventListener('resize', function () { if (picker) positionPicker(); });
+    doc.addEventListener('keydown', function (e) {
+      if (!state.pane || !paneNode) return;
+      if (e.key === 'Escape') { e.preventDefault(); closePane(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        // Roving focus inside the pane's menu items (form fields keep their keys).
+        var target = e.target;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+        var items = Array.prototype.slice.call(paneNode.querySelectorAll('.muse-menu-item'));
+        if (!items.length) return;
+        var idx = items.indexOf(target);
+        var next = e.key === 'ArrowDown' ? items[(idx + 1 + items.length) % items.length] : items[(idx - 1 + items.length) % items.length];
+        if (next) { e.preventDefault(); next.focus(); }
+      }
+    });
+    win.addEventListener('resize', function () { if (paneNode) positionPane(); });
 
     var observer = null;
+    function attach() {
+      installPill();
+      var composer = findComposer(doc);
+      state.composerFound = !!composer;
+      state.attached = !!(attachBtn && attachBtn.isConnected);
+    }
     try {
       observer = new win.MutationObserver(function () { attach(); });
       observer.observe(doc.documentElement, { childList: true, subtree: true });
     } catch (e) { console.warn('[muse-flow] sin MutationObserver:', e); }
     attach();
+    loadRoutines();
+
     win.__museFlow = {
       destroy: function () {
         stopPolling();
+        closePane();
         try { if (observer) observer.disconnect(); } catch (e) { /* noop */ }
       },
       status: function () {
-        return { installed: true, attached: state.attached, composerFound: state.composerFound, running: state.running ? state.running.id : null, routines: routines.map(function (r) { return r.id; }), attachButton: !!(attachBtn && attachBtn.isConnected), pageAttachHidden: !!(pageAttach && pageAttach.getAttribute('data-muse-flow-hidden') === '1') };
+        return {
+          installed: true,
+          attached: state.attached,
+          composerFound: state.composerFound,
+          running: state.running ? state.running.id : null,
+          routines: state.routines,
+          routinesSource: state.routinesSource,
+          pane: state.pane,
+          menuButton: !!(attachBtn && attachBtn.isConnected),
+          pageAttachHidden: !!(pageAttach && pageAttach.getAttribute('data-muse-flow-hidden') === '1'),
+        };
       },
-      open: openPicker,
-      close: closePicker,
+      openMenu: openMenu,
+      openRoutines: function () { openMenu(); renderPane('routines'); },
       run: runRoutine,
-      openAttach: openAttachMenu,
-      closeAttach: closeAttachMenu,
     };
     win.__museFlowInstalled = true;
-    console.info('[muse-flow] instalado (' + routines.length + ' rutinas, adjunto: ' + state.attached + ')');
+    console.info('[muse-flow] instalado (menu pill: ' + state.attached + ', rutinas: ' + routines.length + ')');
     return win.__museFlow;
   }
 
   var api = {
     validateFlows: validateFlows,
     mergeRoutines: mergeRoutines,
+    normalizeRoutine: normalizeRoutine,
+    slugify: slugify,
     buildRoutinePrompt: buildRoutinePrompt,
     formatRemaining: formatRemaining,
     undoRequestText: undoRequestText,

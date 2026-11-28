@@ -1,12 +1,16 @@
 'use strict';
 
-// Tests for the Flow picker (flow-inject.js): pure helpers + the full
-// install/attach/open/run/finish/undo cycle against a minimal fake DOM
-// (no jsdom: the client has no dependencies).
+// Tests for the Flow menu (flow-inject.js): pure helpers + the full
+// install/menu/run/finish/undo cycle + the routine editor, against a minimal
+// fake DOM (no jsdom: the client has no dependencies).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const flow = require('../flow-inject');
 const flowsJson = require('../flows.json');
+const { FlowStore } = require('../flow-store');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -18,6 +22,7 @@ class FakeEvent {
     this.bubbles = !!opts.bubbles;
     this.cancelable = !!opts.cancelable;
     this.defaultPrevented = false;
+    this.target = null;
   }
   preventDefault() { this.defaultPrevented = true; }
   stopPropagation() {}
@@ -71,9 +76,12 @@ function makeEl(tag, attrs = {}) {
     value: '',
     type: attrs.type || '',
     title: attrs.title || '',
+    placeholder: '',
+    checked: false,
     disabled: false,
     isContentEditable: false,
     offsetParent: {},
+    offsetWidth: 300,
     _listeners: {},
     _connected: false,
     getAttribute(name) { return this.attributes[name] ?? null; },
@@ -108,6 +116,7 @@ function makeEl(tag, attrs = {}) {
     querySelector(sel) { return queryAllFrom(this, sel)[0] || null; },
     addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); },
     dispatchEvent(ev) {
+      if (!ev.target) ev.target = this;
       for (const fn of this._listeners[ev.type] || []) fn(ev);
       return true;
     },
@@ -166,7 +175,12 @@ function makeDocument() {
     querySelectorAll: (sel) => queryAllFrom(html, sel),
     querySelector: (sel) => queryAllFrom(html, sel)[0] || null,
     addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); },
-    dispatchEvent(ev) { for (const fn of this._listeners[ev.type] || []) fn(ev); return true; },
+    dispatchEvent(ev) {
+      if (!ev.target) ev.target = this;
+      for (const fn of this._listeners[ev.type] || []) fn(ev);
+      return true;
+    },
+    activeElement: null,
   };
   return doc;
 }
@@ -221,21 +235,50 @@ function makeComposerDoc() {
   return { doc, box, textarea, row, mic, send };
 }
 
+// Un compositor como el real de muse.ai: textarea + input[type=file].sr-only +
+// fila izquierda [botón "Adjuntar archivo"] + fila derecha [mic][enviar].
+function makeAttachComposerDoc() {
+  const doc = makeDocument();
+  const box = makeEl('div', { class: 'composer-box' });
+  const textareaWrap = makeEl('div', { class: 'textarea-wrap' });
+  const textarea = makeEl('textarea', { placeholder: 'Mensaje' });
+  const fileInput = makeEl('input', { type: 'file', class: 'sr-only', multiple: '' });
+  fileInput.files = [];
+  textareaWrap.appendChild(textarea);
+  textareaWrap.appendChild(fileInput);
+  const leftRow = makeEl('div', { class: 'left-row' });
+  const attach = makeEl('button', { 'aria-label': 'Adjuntar archivo' });
+  leftRow.appendChild(attach);
+  const rightRow = makeEl('div', { class: 'right-row' });
+  const mic = makeEl('button', { 'aria-label': 'Micrófono', type: 'button' });
+  const send = makeEl('button', { 'aria-label': 'Enviar', type: 'button' });
+  rightRow.appendChild(mic);
+  rightRow.appendChild(send);
+  box.appendChild(textareaWrap);
+  box.appendChild(leftRow);
+  box.appendChild(rightRow);
+  doc.body.appendChild(box);
+  return { doc, box, textarea, fileInput, leftRow, rightRow, attach, mic, send };
+}
+
 const ROUTINES = [
   { id: 'revisar-ci', monogram: 'CI', title: 'Revisar CI', description: 'CI', prompt: 'Revisa el CI por favor.' },
   { id: 'resumir-gmail', monogram: 'GM', title: 'Resumir Gmail', description: 'Gmail', prompt: 'Resume Gmail por favor.', needsTurn: true },
 ];
 
+// broker falso síncrono para los tests
+function fakeBroker() {
+  return {
+    list: () => ({ routines: ROUTINES, source: 'profile' }),
+    save: (routines) => ({ ok: true, routines }),
+  };
+}
+
 // ---------- pure helpers ----------
-test('flows.json: las rutinas built-in son válidas y únicas', () => {
+test('flows.json: la plantilla es válida y única', () => {
   const v = flow.validateFlows(flowsJson);
   assert.deepEqual(v, { ok: true, errors: [] });
   assert.ok(flowsJson.routines.length >= 3);
-  for (const r of flowsJson.routines) {
-    assert.equal(typeof r.id, 'string');
-    assert.equal(typeof r.title, 'string');
-    assert.equal(typeof r.prompt, 'string');
-  }
 });
 
 test('validateFlows rechaza prompt ausente e ids duplicados', () => {
@@ -254,6 +297,18 @@ test('mergeRoutines: la personalizada reemplaza por id y la nueva se añade', ()
   ]);
   assert.deepEqual(merged.map((r) => r.id), ['revisar-ci', 'resumir-gmail', 'nueva']);
   assert.equal(merged[0].title, 'CI propio');
+});
+
+test('normalizeRoutine: recorta, deriva monograma e id, y valida', () => {
+  const n = flow.normalizeRoutine({ id: '  Mi Rutina ', title: '  Checar disco  ', prompt: ' x ', description: '  ' });
+  assert.equal(n.ok, true);
+  assert.equal(n.routine.id, 'mi-rutina');
+  assert.equal(n.routine.monogram, 'CH');
+  assert.equal(n.routine.prompt, 'x');
+  assert.equal(n.routine.description, '');
+  assert.equal(n.routine.needsTurn, false);
+  const bad = flow.normalizeRoutine({ id: 'x', title: '', prompt: '' });
+  assert.equal(bad.ok, false);
 });
 
 test('buildRoutinePrompt añade la línea del turno solo cuando needsTurn', () => {
@@ -297,9 +352,141 @@ test('setComposerText escribe y dispara input; submitComposer pulsa Enviar', () 
   assert.equal(sent, true);
 });
 
-// ---------- ciclo completo ----------
-test('install: botón junto al micrófono, picker, correr, terminar, deshacer', async () => {
-  const { doc, textarea, row, mic, send } = makeComposerDoc();
+// ---------- flow-store ----------
+test('FlowStore: la plantilla se copia al perfil (ensure) y el perfil manda', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowstore-'));
+  try {
+    const tpl = path.join(dir, 'template.json');
+    fs.writeFileSync(tpl, JSON.stringify(flowsJson));
+    const store = new FlowStore({ profileDir: dir, templateFile: tpl });
+    // Sin archivo en el perfil: cae a la plantilla.
+    assert.equal(store.load().source, 'template');
+    assert.equal(store.load().routines.length, flowsJson.routines.length);
+    // ensure() copia la plantilla al perfil una sola vez.
+    assert.equal(store.ensure(), true);
+    assert.equal(store.ensure(), false);
+    assert.equal(store.load().source, 'profile');
+    // El archivo quedó con permisos restrictivos y JSON válido.
+    const st = fs.statSync(store.file);
+    assert.equal(st.mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(fs.readFileSync(store.file, 'utf8')).routines.map((r) => r.id), flowsJson.routines.map((r) => r.id));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('FlowStore: save valida y rechaza rutinas rotas sin tocar el archivo', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowstore-'));
+  try {
+    const store = new FlowStore({ profileDir: dir, templateFile: null });
+    assert.equal(store.save([{ id: 'a', title: 'A', prompt: 'p' }]).ok, true);
+    const before = fs.readFileSync(store.file, 'utf8');
+    const bad = store.save([{ id: 'a', title: 'A', prompt: '' }]);
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.length >= 1);
+    assert.equal(fs.readFileSync(store.file, 'utf8'), before, 'el archivo no cambia con un save inválido');
+    // upsert reemplaza por id; remove borra; unknown id falla.
+    assert.equal(store.upsert({ id: 'a', title: 'A2', prompt: 'p2' }).ok, true);
+    assert.equal(store.load().routines[0].title, 'A2');
+    assert.equal(store.remove('a').ok, true);
+    assert.equal(store.load().routines.length, 0);
+    assert.equal(store.remove('no-existe').ok, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- instalación: un solo pill, menú con subpaneles ----------
+test('install con "+": lo oculta sin removerlo, y NUESTRO pill toma su lugar (sin botón Flow aparte)', () => {
+  const { doc, leftRow, attach } = makeAttachComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {}, broker: fakeBroker() });
+    const st = handle.status();
+    assert.equal(st.installed, true);
+    assert.equal(st.attached, true);
+    assert.equal(st.composerFound, true);
+    assert.equal(st.menuButton, true);
+    assert.equal(st.pageAttachHidden, true);
+    assert.equal(st.pane, null);
+    assert.equal(st.routinesSource, 'profile');
+    assert.deepEqual(st.routines, ['revisar-ci', 'resumir-gmail']);
+    // El "+" original sigue en el DOM (React lo necesita), oculto.
+    assert.ok(attach.parentElement, 'el botón original no debe removerse');
+    assert.equal(attach.style.getPropertyValue('display'), 'none');
+    assert.equal(attach.getAttribute('aria-hidden'), 'true');
+    // Nuestro pill está justo después del original, dentro de la misma fila.
+    const pill = leftRow.querySelector('.muse-attach-btn');
+    assert.ok(pill);
+    assert.equal(pill.getAttribute('aria-haspopup'), 'menu');
+    assert.equal(pill.getAttribute('aria-expanded'), 'false');
+    assert.equal(pill.parentElement, leftRow);
+    // NO existe ningún botón Flow suelto en la fila: solo el pill del clip.
+    assert.equal(doc.body.querySelectorAll('.muse-flow-btn').length, 0);
+    const visibleOrder = leftRow.children.filter((c) => c !== attach).map((c) => c.className.split(' ')[0]);
+    assert.deepEqual(visibleOrder, ['muse-attach-btn']);
+  } finally {
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
+test('menú: abre con la lista completa, "Rutinas Flow >" abre el subpanel y Esc cierra todo', () => {
+  const { doc, fileInput } = makeAttachComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    let inputClicks = 0;
+    fileInput.addEventListener('click', () => { inputClicks += 1; });
+    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {}, broker: fakeBroker() });
+    const pill = doc.body.querySelector('.muse-attach-btn');
+    // Clic en el pill abre el menú principal.
+    pill.click();
+    let menu = doc.body.querySelector('.muse-menu');
+    assert.ok(menu);
+    assert.equal(menu.getAttribute('role'), 'menu');
+    assert.equal(pill.getAttribute('aria-expanded'), 'true');
+    let items = menu.querySelectorAll('.muse-menu-item');
+    assert.equal(items.length, 5);
+    const titles = items.map((b) => b.querySelector('.ti').textContent);
+    assert.deepEqual(titles, ['Añadir archivo adjunto', 'Añadir carpeta', 'Pegar desde el portapapeles', 'Conectores', 'Rutinas Flow']);
+    // Conectores deshabilitado de forma honesta; Rutinas Flow abre subpanel.
+    assert.equal(items[3].getAttribute('aria-disabled'), 'true');
+    items[4].click();
+    let sub = doc.body.querySelector('.muse-menu.is-sub');
+    assert.ok(sub, 'el subpanel de rutinas debe abrirse');
+    assert.equal(doc.body.querySelectorAll('.muse-menu').length, 1, 'solo el subpanel queda en el DOM');
+    const subItems = sub.querySelectorAll('.muse-menu-item');
+    assert.equal(subItems.length, 3); // dos rutinas + editar
+    assert.equal(subItems[0].querySelector('.mono').textContent, 'CI');
+    assert.equal(subItems[1].querySelector('.tag').textContent, 'turno');
+    // Volver re-renderiza el menú principal (el fake DOM no soporta selectores
+    // descendentes: tomamos el botón back por clase única).
+    sub.querySelector('.back').click();
+    const backToMain = doc.body.querySelector('.muse-menu');
+    assert.ok(backToMain);
+    assert.equal(backToMain.classList.contains('is-sub'), false, 'el menú principal no es un subpanel');
+    assert.equal(doc.body.querySelectorAll('.muse-menu').length, 1);
+    // "Añadir archivo adjunto" pulsa el input de la página y cierra el menú.
+    doc.body.querySelector('.muse-menu-item').click();
+    assert.equal(inputClicks, 1);
+    assert.equal(doc.body.querySelector('.muse-menu'), null, 'el menú se cierra tras elegir');
+    assert.equal(pill.getAttribute('aria-expanded'), 'false');
+    // Esc con el menú abierto lo cierra.
+    pill.click();
+    assert.ok(doc.body.querySelector('.muse-menu'));
+    doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+    assert.equal(doc.body.querySelector('.muse-menu'), null);
+    // Click fuera del menú lo cierra.
+    pill.click();
+    assert.ok(doc.body.querySelector('.muse-menu'));
+    doc.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    assert.equal(doc.body.querySelector('.muse-menu'), null);
+  } finally {
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
+test('ciclo completo: correr una rutina desde el subpanel, streaming, terminar, deshacer', async () => {
+  const { doc, textarea, send } = makeAttachComposerDoc();
   installGlobals(doc);
   let handle = null;
   try {
@@ -313,24 +500,16 @@ test('install: botón junto al micrófono, picker, correr, terminar, deshacer', 
         doc.body.appendChild(stopBtn);
       }
     });
-    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: { turn: { active: false }, flow: { active: false } } });
-    assert.ok(handle);
-    assert.deepEqual(handle.status(), { installed: true, attached: true, composerFound: true, running: null, routines: ['revisar-ci', 'resumir-gmail'], attachButton: false, pageAttachHidden: false });
-    // El botón quedó entre el micrófono y Enviar.
-    assert.equal(row.children[1].className, 'muse-flow-btn');
-    assert.equal(row.children[0], mic);
-    assert.equal(row.children[2], send);
-    // Abrir el picker y correr la primera rutina con un clic.
-    handle.open();
-    const picker = doc.body.querySelector('.muse-flow-picker');
-    assert.ok(picker);
-    const items = picker.querySelectorAll('.muse-flow-item');
-    assert.equal(items.length, 2);
-    assert.equal(items[0].querySelector('.muse-flow-mono').textContent, 'CI');
+    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {}, broker: fakeBroker() });
+    handle.openRoutines();
+    const sub = doc.body.querySelector('.muse-menu.is-sub');
+    assert.ok(sub);
+    const items = sub.querySelectorAll('.muse-menu-item');
     items[0].click();
     assert.equal(textarea.value, 'Revisa el CI por favor.');
     assert.equal(sent, 1);
     assert.equal(handle.status().running, 'revisar-ci');
+    assert.equal(handle.status().pane, null, 'el menú se cerró al correr');
     const chip = doc.body.querySelector('.muse-flow-chip');
     assert.ok(chip);
     assert.ok(chip.querySelector('.tx').innerHTML.includes('Flow corriendo'));
@@ -355,16 +534,128 @@ test('install: botón junto al micrófono, picker, correr, terminar, deshacer', 
   }
 });
 
+test('editor: crear una rutina nueva vía broker, y borrarla', () => {
+  const { doc } = makeAttachComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    const saved = [];
+    const broker = {
+      list: () => ({ routines: ROUTINES.slice(), source: 'profile' }),
+      save: (routines) => { saved.push(routines); return { ok: true, routines }; },
+    };
+    handle = flow.installFlowUI({ customs: ROUTINES, status: {}, broker });
+    handle.openRoutines();
+    // "Editar rutinas…" abre la lista del editor.
+    let sub = doc.body.querySelector('.muse-menu.is-sub');
+    sub.querySelectorAll('.muse-menu-item').find((b) => b.getAttribute('data-muse-action') === 'open-editor').click();
+    let editor = doc.body.querySelector('.muse-menu.is-editor');
+    assert.ok(editor);
+    assert.equal(editor.querySelectorAll('.muse-editor-row').length, 2);
+    // Nueva rutina -> formulario.
+    const addBtn = editor.querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'new-routine');
+    addBtn.click();
+    editor = doc.body.querySelector('.muse-menu.is-editor');
+    const textInputs = editor.querySelectorAll('input').filter((i) => i.type === 'text');
+    assert.ok(textInputs.length >= 1, 'el formulario de alta debe abrirse');
+    // Llenar el formulario: el primer input de texto = título, textarea = prompt.
+    const title = textInputs[0];
+    title.value = 'Checar disco';
+    const prompt = editor.querySelector('textarea');
+    prompt.value = 'Dime cuánto espacio libre queda.';
+    const saveBtn = editor.querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'save');
+    saveBtn.click();
+    // El broker recibió 3 rutinas (2 + la nueva).
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].length, 3);
+    const nueva = saved[0].find((r) => r.title === 'Checar disco');
+    assert.equal(nueva.id, 'checar-disco');
+    assert.equal(nueva.monogram, 'CH');
+    assert.equal(handle.status().routines.length, 3);
+    // Borrar la rutina recién creada desde el editor.
+    handle.openRoutines();
+    sub = doc.body.querySelector('.muse-menu.is-sub');
+    sub.querySelectorAll('.muse-menu-item').find((b) => b.getAttribute('data-muse-action') === 'open-editor').click();
+    editor = doc.body.querySelector('.muse-menu.is-editor');
+    assert.equal(editor.querySelectorAll('.muse-editor-row').length, 3);
+    const del = editor.querySelectorAll('.muse-editor-row')[2].querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'delete');
+    del.click();
+    assert.equal(saved.length, 2);
+    assert.equal(saved[1].length, 2);
+    assert.equal(handle.status().routines.length, 2);
+  } finally {
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
+test('editor: validar en el propio formulario (sin title falla y muestra el error)', () => {
+  const { doc } = makeAttachComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    const saved = [];
+    const broker = {
+      list: () => ({ routines: [], source: 'profile' }),
+      save: (routines) => { saved.push(routines); return { ok: true, routines }; },
+    };
+    handle = flow.installFlowUI({ customs: [], status: {}, broker });
+    handle.openRoutines();
+    let sub = doc.body.querySelector('.muse-menu.is-sub');
+    // Sin rutinas, el botón "Editar rutinas…" es el único con hook.
+    sub.querySelectorAll('.muse-menu-item').find((b) => b.getAttribute('data-muse-action') === 'open-editor').click();
+    let editor = doc.body.querySelector('.muse-menu.is-editor');
+    const addBtn = editor.querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'new-routine');
+    addBtn.click();
+    editor = doc.body.querySelector('.muse-menu.is-editor');
+    const saveBtn = editor.querySelectorAll('button').find((b) => b.getAttribute('data-muse-action') === 'save');
+    saveBtn.click(); // sin título ni prompt
+    assert.equal(saved.length, 0, 'nada llega al broker sin validación');
+    // Tras el fallo el pane se re-renderiza: hay que releerlo del DOM.
+    const form = doc.body.querySelector('.muse-menu.is-editor');
+    assert.ok(form, 'el formulario sigue abierto');
+    assert.ok(form.querySelector('.err'), 'el error de validación se muestra en el formulario');
+  } finally {
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
+test('sin "+" en la página (layout nuevo): nuestro pill entra antes del micro, y no hay botón Flow', () => {
+  const { doc, row, mic, send } = makeComposerDoc();
+  installGlobals(doc);
+  let handle = null;
+  try {
+    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {}, broker: fakeBroker() });
+    const st = handle.status();
+    assert.equal(st.menuButton, true);
+    assert.equal(st.pageAttachHidden, false);
+    assert.equal(st.attached, true);
+    assert.equal(doc.body.querySelectorAll('.muse-flow-btn').length, 0);
+    const pill = row.querySelector('.muse-attach-btn');
+    assert.ok(pill, 'nuestro pill debe existir aunque no haya "+"');
+    assert.equal(row.children[0], pill, 'el pill entra como primer control de la fila');
+    assert.equal(row.children[1], mic);
+    assert.equal(row.children[2], send);
+    // El menú funciona igual.
+    pill.click();
+    assert.ok(doc.body.querySelector('.muse-menu'));
+  } finally {
+    if (handle && handle.destroy) handle.destroy();
+    cleanupGlobals();
+  }
+});
+
 test('install sin compositor: instalado pero no adjunto, y no rompe nada', () => {
   const doc = makeDocument();
   installGlobals(doc);
   try {
-    const handle = flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: {} });
+    const handle = flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {} });
     assert.ok(handle);
     assert.equal(handle.status().attached, false);
     assert.equal(handle.status().composerFound, false);
     // Segunda instalación devuelve el mismo handle (guardia anti-doble).
-    assert.equal(flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: {} }), handle);
+    assert.equal(flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {} }), handle);
   } finally {
     cleanupGlobals();
   }
@@ -384,41 +675,12 @@ test('findStopButton ignora el botón Parar del propio chip Flow', () => {
   assert.equal(flow.findStopButton(doc), real);
 });
 
-// ---------- attach menu: el "+" de la página se reemplaza por una lista ----------
-// Un compositor como el real de muse.ai: textarea + input[type=file].sr-only +
-// fila izquierda [botón "Adjuntar archivo"] + fila derecha [mic][enviar].
-function makeAttachComposerDoc() {
-  const doc = makeDocument();
-  const box = makeEl('div', { class: 'composer-box' });
-  const textareaWrap = makeEl('div', { class: 'textarea-wrap' });
-  const textarea = makeEl('textarea', { placeholder: 'Mensaje' });
-  const fileInput = makeEl('input', { type: 'file', class: 'sr-only', multiple: '' });
-  fileInput.files = [];
-  textareaWrap.appendChild(textarea);
-  textareaWrap.appendChild(fileInput);
-  const leftRow = makeEl('div', { class: 'left-row' });
-  const attach = makeEl('button', { 'aria-label': 'Adjuntar archivo' });
-  leftRow.appendChild(attach);
-  const rightRow = makeEl('div', { class: 'right-row' });
-  const mic = makeEl('button', { 'aria-label': 'Micrófono', type: 'button' });
-  const send = makeEl('button', { 'aria-label': 'Enviar', type: 'button' });
-  rightRow.appendChild(mic);
-  rightRow.appendChild(send);
-  box.appendChild(textareaWrap);
-  box.appendChild(leftRow);
-  box.appendChild(rightRow);
-  doc.body.appendChild(box);
-  return { doc, box, textarea, fileInput, leftRow, rightRow, attach, mic, send };
-}
-
 test('findAttachButton / findFileInput localizan el "+" y el input oculto de la página', () => {
   const { doc, textarea, attach, fileInput } = makeAttachComposerDoc();
   assert.equal(flow.findAttachButton(doc, textarea), attach);
   assert.equal(flow.findFileInput(doc), fileInput);
-  // Otro idioma (inglés) también cuenta.
   attach.setAttribute('aria-label', 'Attach file');
   assert.equal(flow.findAttachButton(doc, textarea), attach);
-  // Sin aria-label no se toca nada (nunca adivinar por la forma del svg).
   attach.setAttribute('aria-label', '');
   assert.equal(flow.findAttachButton(doc, textarea), null);
 });
@@ -428,101 +690,13 @@ test('injectFiles entrega los archivos al input de la página y dispara change',
   const fakeFile = { name: 'a.txt' };
   let changes = 0;
   fileInput.addEventListener('change', () => { changes += 1; });
-  // Fake win sin DataTransfer: cae en la asignación directa.
   const win = { Event: FakeEvent };
   assert.equal(flow.injectFiles(fileInput, [fakeFile], win), true);
   assert.equal(fileInput.files.length, 1);
   assert.equal(fileInput.files[0], fakeFile);
   assert.equal(changes, 1);
-  // Lista vacía o input nulo: no hace nada.
   assert.equal(flow.injectFiles(fileInput, [], win), false);
   assert.equal(flow.injectFiles(null, [fakeFile], win), false);
-});
-
-test('install con "+" en la página: lo oculta sin removerlo, pone el pill propio y Flow a su izquierda', () => {
-  const { doc, leftRow, attach } = makeAttachComposerDoc();
-  installGlobals(doc);
-  let handle = null;
-  try {
-    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: {} });
-    const st = handle.status();
-    assert.equal(st.attachButton, true);
-    assert.equal(st.pageAttachHidden, true);
-    assert.equal(st.attached, true);
-    // El "+" original sigue en el DOM (React lo necesita), oculto.
-    assert.ok(attach.parentElement, 'el botón original no debe removerse');
-    assert.equal(attach.style.getPropertyValue('display'), 'none');
-    assert.equal(attach.getAttribute('data-muse-flow-hidden'), '1');
-    assert.equal(attach.getAttribute('aria-hidden'), 'true');
-    // Nuestro pill está justo después del original, dentro de la misma fila.
-    const pill = leftRow.querySelector('.muse-attach-btn');
-    assert.ok(pill);
-    assert.equal(pill.getAttribute('aria-haspopup'), 'menu');
-    assert.equal(pill.getAttribute('aria-expanded'), 'false');
-    assert.equal(pill.parentElement, leftRow);
-    // Flow quedó a la IZQUIERDA del pill (orden visual [Flow] [+]), no entre el + y el texto.
-    // El original oculto puede quedar antes o después de Flow; lo que importa es el orden visible.
-    const flowBtn = leftRow.querySelector('.muse-flow-btn');
-    assert.ok(flowBtn);
-    const visibleOrder = leftRow.children.filter((c) => c !== attach).map((c) => c.className.split(' ')[0]);
-    assert.deepEqual(visibleOrder, ['muse-flow-btn', 'muse-attach-btn']);
-    assert.equal(flowBtn.nextSibling, pill);
-    // Flow lleva margen para no quedar pegado al pill.
-    assert.ok(doc.head.querySelector('style').textContent.includes('.muse-flow-btn{margin-right:6px}'));
-  } finally {
-    if (handle && handle.destroy) handle.destroy();
-    cleanupGlobals();
-  }
-});
-
-test('menú attach: abre con la lista, cierra con Esc/click fuera, y "Añadir archivo" pulsa el input de la página', () => {
-  const { doc, fileInput } = makeAttachComposerDoc();
-  installGlobals(doc);
-  let handle = null;
-  try {
-    let inputClicks = 0;
-    fileInput.addEventListener('click', () => { inputClicks += 1; });
-    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: {} });
-    const pill = doc.body.querySelector('.muse-attach-btn');
-    // Clic en el pill abre el menú.
-    pill.click();
-    const menu = doc.body.querySelector('.muse-attach-menu');
-    assert.ok(menu);
-    assert.equal(menu.getAttribute('role'), 'menu');
-    assert.equal(pill.getAttribute('aria-expanded'), 'true');
-    const items = menu.querySelectorAll('.muse-attach-item');
-    assert.equal(items.length, 4);
-    const titles = items.map((b) => b.querySelector('.ti').textContent);
-    assert.deepEqual(titles, ['Añadir archivo adjunto', 'Añadir carpeta', 'Pegar desde el portapapeles', 'Conectores']);
-    // Conectores está deshabilitado de forma honesta.
-    assert.equal(items[3].getAttribute('aria-disabled'), 'true');
-    // El pie explica que sigue pasando por el chat.
-    assert.ok(menu.querySelector('.muse-attach-foot').textContent.includes('chat'));
-    // Segundo clic en el pill cierra (toggle).
-    pill.click();
-    assert.equal(doc.body.querySelector('.muse-attach-menu'), null);
-    assert.equal(pill.getAttribute('aria-expanded'), 'false');
-    // "Añadir archivo adjunto" pulsa el input de la página (el picker de GNOME).
-    pill.click();
-    doc.body.querySelector('.muse-attach-item').click();
-    assert.equal(inputClicks, 1);
-    assert.equal(doc.body.querySelector('.muse-attach-menu'), null, 'el menú se cierra tras elegir');
-    // Esc con el menú abierto lo cierra y devuelve el foco al pill.
-    pill.click();
-    assert.ok(doc.body.querySelector('.muse-attach-menu'));
-    doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-    assert.equal(doc.body.querySelector('.muse-attach-menu'), null);
-    // Click fuera del menú lo cierra.
-    pill.click();
-    assert.ok(doc.body.querySelector('.muse-attach-menu'));
-    // En un navegador real el click burbujea body -> document; el DOM falso no
-    // burbujea, así que lo despachamos donde está el listener (document).
-    doc.dispatchEvent(new FakeEvent('click', { bubbles: true }));
-    assert.equal(doc.body.querySelector('.muse-attach-menu'), null);
-  } finally {
-    if (handle && handle.destroy) handle.destroy();
-    cleanupGlobals();
-  }
 });
 
 test('"Añadir carpeta" crea un input webkitdirectory y entrega sus archivos al input de la página', () => {
@@ -530,41 +704,21 @@ test('"Añadir carpeta" crea un input webkitdirectory y entrega sus archivos al 
   installGlobals(doc);
   let handle = null;
   try {
-    let delivered = null;
     let changes = 0;
     fileInput.addEventListener('change', () => { changes += 1; });
-    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: {} });
+    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: ROUTINES, status: {} });
     doc.body.querySelector('.muse-attach-btn').click();
-    const items = doc.body.querySelector('.muse-attach-menu').querySelectorAll('.muse-attach-item');
+    const items = doc.body.querySelector('.muse-menu').querySelectorAll('.muse-menu-item');
     items[1].click(); // Añadir carpeta
     const folder = doc.body.querySelector('input[webkitdirectory]');
     assert.ok(folder, 'debe existir el input de carpeta');
     assert.equal(folder.getAttribute('webkitdirectory'), '');
-    // Simular que el usuario eligió archivos.
     const a = { name: 'a.txt' }; const b = { name: 'b.txt' };
     folder.files = [a, b];
     folder.dispatchEvent(new FakeEvent('change'));
     assert.equal(changes, 1);
     assert.equal(fileInput.files.length, 2);
     assert.equal(fileInput.files[1], b);
-  } finally {
-    if (handle && handle.destroy) handle.destroy();
-    cleanupGlobals();
-  }
-});
-
-test('sin "+" en la página (layout nuevo): no se toca nada y Flow usa la heurística de micro/enviar', () => {
-  const { doc, row, mic, send } = makeComposerDoc();
-  installGlobals(doc);
-  let handle = null;
-  try {
-    handle = flow.installFlowUI({ builtIns: ROUTINES, customs: [], status: {} });
-    assert.equal(handle.status().attachButton, false);
-    assert.equal(handle.status().pageAttachHidden, false);
-    assert.equal(doc.body.querySelector('.muse-attach-btn'), null);
-    assert.equal(row.children[1].className, 'muse-flow-btn');
-    assert.equal(row.children[0], mic);
-    assert.equal(row.children[2], send);
   } finally {
     if (handle && handle.destroy) handle.destroy();
     cleanupGlobals();

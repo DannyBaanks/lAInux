@@ -1,184 +1,166 @@
-# Flow — botón de rutinas + diálogo de aprobación (lAInux)
+# Flow — un solo pill en el compositor (lAInux)
 
 Capa opcional sobre la app oficial de Muse, no un fork: la GUI es la web
 app de Meta corriendo en el shell Electron (`muse-desktop`); todo lo de
 esta carpeta vive en el shell o en el daemon, y sobrevive a los updates de
 Meta porque no toca el código de la web app.
 
-## Qué es el botón Flow
+## Un solo botón, no dos
 
-Un botón `⚡ Flow` junto al micrófono, en la caja de texto. Al tocarlo abre
-un picker con rutinas de un toque. Cada rutina es un prompt que se escribe
-en el cuadro de texto y se envía con el botón de Enviar de la propia
-página: todo lo que hace la rutina pasa por el chat, así que las
-aprobaciones, los recibos y el undo log aplican exactamente igual que si
-Danny hubiera escrito el prompt a mano.
+Antes había dos pills en la fila del compositor (`⚡ Flow` + el del clip)
+que se pisaban entre sí y no pegaban con Muse. Ahora hay **un solo pill**,
+el del clip, y **todo** vive dentro de su menú:
 
-Rutinas built-in (`flows.json`):
+```
+[📎˅]  ← único control nuestro en la fila
+```
 
-| Rutina | Qué hace |
-|---|---|
-| **Revisar CI** | Revisa el CI de ISyCode (main y PRs) y dice qué está en rojo, en qué job y si es flake o fallo real. No re-ejecuta nada sin preguntar. |
-| **Resumir Gmail** | El resumen diario ahora mismo: fallos de CI, pagos y suscripciones, como el de las 8:09. |
-| **Checar Oklo** | Revisa `~/Development/oklo-swarm/verified/` y el tablero: cuántos frentes van verificados y cuál está más cerca. |
-
-## Estados (sin modos invisibles)
-
-- **Idle**: el botón dice `Flow`. El picker muestra el estado del turno y
-del Flow del daemon (`Turno: activo · 9:32` / `apagado`).
-- **Corriendo**: el botón gira y muestra el nombre de la rutina; aparece
-una barra sobre el cuadro de texto (`Flow corriendo: …`) con **Parar**
-(pulsa el botón Detener de la página) y **×** para descartarla.
-- **Terminado**: la barra cambia a `Flow terminado` con **Deshacer**, que
-manda al chat la petición de deshacer con el undo log
-(`muse-node undo list` / `muse-node undo <seq>`).
-- **Error**: la barra lo dice en rojo (`No encontré el cuadro de texto`,
-`No pude enviar el mensaje`…) y no se rompe nada: la página sigue igual.
-- El picker se maneja con teclado (flechas, Enter, Esc) y el botón tiene
-foco visible. El estado siempre se puede consultar en DevTools con
-`window.__museFlow.status()`.
-
-## Botón de adjuntar (el "+" de la página, rediseñado)
-
-El compositor oficial de muse.ai trae un "+" fantasma (`<button aria-label="Adjuntar archivo">`,
-32 px, sin fondo ni borde) que abre directo el picker de GNOME. Junto al pill
-de Flow quedaba pegado y desalineado. Flow lo reemplaza por un **pill propio**
-(32 px, borde sutil, icono de clip + caret) que abre un **menú con fuentes**,
-en el mismo lenguaje visual que el picker de Flow:
-
-| Opción | Qué hace | Cómo |
+| Menú del pill | Qué hace | Cómo |
 |---|---|---|
-| **Añadir archivo adjunto** | Abre el picker de archivos de GNOME (igual que el "+" original). | Hace `click()` en el `<input type=file>` oculto de la página. |
-| **Añadir carpeta** | Elige una carpeta; **todos** sus archivos (con subcarpetas) se adjuntan. | Crea un `<input type=file webkitdirectory multiple>` propio y entrega los archivos al input de la página vía `DataTransfer`. |
-| **Pegar desde el portapapeles** | La imagen que copiaste se adjunta sin guardarla antes. | `navigator.clipboard.read()` → cualquier `image/*` se entrega al input de la página. |
-| **Conectores** | *Próximamente* (Gmail, Drive, GitHub…). Deshabilitado, honesto. | — |
+| **Añadir archivo adjunto** | Abre el picker de archivos de GNOME (igual que el "＋" original). | Hace `click()` en el `<input type=file>` oculto de la página. |
+| **Añadir carpeta** | Elige una carpeta; **todos** sus archivos (con subcarpetas) se adjuntan. | `<input type=file webkitdirectory multiple>` propio → entrega los archivos al input de la página vía `DataTransfer`. |
+| **Pegar desde el portapapeles** | La imagen que copiaste se adjunta sin guardarla antes. | `navigator.clipboard.read()` → cualquier `image/*` va al input de la página. |
+| **Conectores ›** | Submenú honesto: *próximamente* (Gmail, Drive, GitHub). | Segundo panel; deshabilitado. |
+| **Rutinas Flow ›** | Submenú con las rutinas de un toque + **Editar rutinas…** | Segundo panel; ver abajo. |
 
-- **Nunca se remueve el "+" original**: React es dueño de ese nodo. Se oculta con
-  `display:none !important` + `aria-hidden` + `tabindex=-1`, y nuestro pill se
-  inserta en su misma posición para que el layout no se mueva.
-- **Toda la subida pasa por el canal de Meta**: las opciones 2 y 3 solo entregan
-  `File`s al input oculto de la página (`input.files = DataTransfer; dispatch
-  change`). React los procesa como si los hubieras elegido a mano, así que los
-  chips de adjunto, la subida y el envío son los oficiales. React limpia
-  `input.files` tras manejar el `change`; no se lee de vuelta para saber si funcionó.
-- **Detección por `aria-label`** en varios idiomas (`Adjuntar archivo`, `Attach
-  file`, `Anexar`, `Anexo`, `Subir`, `Upload`, `Pièce jointe`, `Datei
+- Cada `›` abre un **segundo panel al lado** del primero, con flecha `‹` para
+  volver y `×` para cerrar todo. `Esc` cierra, clic fuera cierra, `↓`/`↑`
+  navegan.
+- **Nunca se remueve el "＋" original**: React es dueño del nodo. Se oculta con
+  `display:none !important` + `aria-hidden` + `tabindex=-1`, y el pill ocupa su
+  misma posición para que el layout no se mueva.
+- **Si la página no tiene "＋"** (layout nuevo), el pill entra como primer
+  control de la fila, antes del micrófono. Flow nunca desaparece.
+- **Toda la subida pasa por el canal de Meta**: las opciones de carpeta y
+  portapapeles solo entregan `File`s al input oculto (`input.files =
+  DataTransfer; dispatch change`). React los procesa como si los hubieras
+  elegido a mano.
+- **Detección por `aria-label`** en varios idiomas (`Adjuntar archivo`,
+  `Attach file`, `Anexar`, `Subir`, `Upload`, `Pièce jointe`, `Datei
   hinzufügen`, `Allega`, `附件`, `添加`). Nunca se adivina por la forma del SVG.
-  Si Meta cambia el layout y no hay "+", **no se toca nada** y Flow usa la
-  heurística anterior (junto al micrófono / antes de Enviar).
-- **Flow queda a la izquierda del pill attach** (`[⚡ Flow] [📎˅]`) con 6 px de
-  margen, en vez de meterse entre el "+" y el texto.
-- **Portapapeles**: la API exige que el documento tenga foco (así es en un clic
-  real). Si no hay foco o el permiso es negado, se muestra un chip de error y
-  no se rompe nada. `clipboard-read` ya está permitido en `main.js`.
-- Teclado: `↓` abre, flechas navegan, `Esc` cierra y devuelve el foco al pill.
-  Clic fuera del menú lo cierra. `aria-haspopup=menu`, `aria-expanded` sincronizado.
-- Diagnóstico: `window.__museFlow.status()` ahora incluye `attachButton` y
-  `pageAttachHidden`.
 
-## Rutinas propias
+## Paleta: negros y grises de Muse
 
-En `~/.config/muse-desktop/flows.json` (mismo perfil que `broker.json`):
+Sin acento de color. Los tokens son los del compositor de muse.ai:
+
+| Uso | Color |
+|---|---|
+| Fondo de panel | `#121218` |
+| Hover / superficie | `#1c1c24`, `#1e1e26` |
+| Bordes | `#26262e`, `#2c2c36` |
+| Texto | `#f2f2f5` |
+| Texto secundario | `#9a9aa5` |
+| Foco | `rgba(255,255,255,.55)` |
+| Error (único color) | `#ff6b6b` |
+
+El botón "primario" es **blanco** (`#f2f2f5` sobre `#0b0b0f`), no verde. El
+chip de "Flow corriendo" tiene borde izquierdo blanco; solo cambia a rojo
+desaturado cuando hay error.
+
+## Rutinas: datos, no código
+
+Las rutinas **ya no están hardcodeadas en el repo**. La fuente de verdad es
+`~/.config/muse-desktop/flows.json` (el mismo perfil que `broker.json`) y
+`client/flows.json` es solo la **plantilla de primera ejecución**: si el
+archivo del perfil no existe, el shell lo copia al arrancar (`FlowStore.ensure()`).
+
+### Editar desde la GUI
+
+`Rutinas Flow ›` → **Editar rutinas…**:
+
+- Lista de rutinas con **editar** (lápiz) y **eliminar** (papelera).
+- **Nueva rutina** abre el formulario: nombre, monograma (opcional), descripción,
+  prompt y casilla "necesita turno".
+- Guardar escribe en el perfil a través del broker, con validación previa y
+  escritura atómica. Si falta el nombre o el prompt, el error se muestra en el
+  propio formulario y no se toca el archivo.
+- El monograma se deriva del nombre si lo dejas vacío; el `id` se genera del
+  nombre (`Checar disco` → `checar-disco`).
+
+### Editar desde la terminal (para Muse o para ti)
+
+```bash
+M="$HOME/Development/ISyCo Git/lAInux.flow/apps/muse/daemon/bin/muse-node"
+
+"$M" flow routines list                 # rutinas actuales + archivo y fuente
+"$M" flow routines path                 # ruta exacta del flows.json del perfil
+"$M" flow routines set ~/nuevas.json    # reemplaza la lista (valida y escribe atómico)
+"$M" flow routines reset                # vuelve a la plantilla del repo
+```
+
+`set` toma un JSON con la misma forma que la plantilla:
 
 ```json
 { "routines": [
   { "id": "limpiar-disco", "monogram": "LD", "title": "Limpiar disco",
     "description": "Qué está comiendo espacio en /",
-    "prompt": "Revisa con du qué carpetas comen más espacio en el disco raíz y dime qué se puede borrar sin riesgo.",
+    "prompt": "Revisa con du qué carpetas comen más espacio y dime qué se puede borrar sin riesgo.",
     "needsTurn": true }
 ] }
 ```
 
-- `id` único; una rutina propia con el mismo `id` que una built-in la
-reemplaza. `monogram` son 2 letras del chip (si no se pone, salen de las
-primeras 2 del título). `needsTurn: true` añade al prompt que pida el
-turno en la primera aprobación, y el picker muestra la etiqueta `turno`.
-- Si el archivo está mal formado, se ignora y se usan solo las built-in
-(queda un aviso en la consola del shell).
+- `id` único; `needsTurn: true` añade al prompt la línea del turno y muestra la
+  etiqueta `turno` en el submenú.
+- Un archivo inválido se rechaza sin tocar el bueno, y la GUI cae a la plantilla
+  con un aviso en consola (nunca deja la lista vacía por un JSON roto).
+
+## Estados
+
+- **Idle**: el menú muestra `Turno: apagado · Flow daemon: apagado` dentro del
+  submenú de rutinas (solo lectura: el picker jamás enciende flow.json/turn.json).
+- **Corriendo**: chip sobre el cuadro de texto (`Flow corriendo: …`) con
+  **Parar** (pulsa el botón Detener de la página) y `×`. El submenú marca la
+  rutina en curso.
+- **Terminado**: el chip cambia a `Flow terminado` con **Deshacer**, que manda
+  al chat la petición de deshacer con el undo log (`muse-node undo list` /
+  `muse-node undo <seq>`).
+- **Error**: el chip lo dice en rojo desaturado y no rompe nada.
+- Diagnóstico: `window.__museFlow.status()` en DevTools devuelve `attached`,
+  `composerFound`, `running`, `routines`, `routinesSource`, `pane`,
+  `menuButton`, `pageAttachHidden`.
 
 ## Cómo funciona por dentro
 
-- `main.js` lee `flows.json` + `~/.config/muse-desktop/flows.json` y el
-estado de turno/flow (`~/.local/state/lainux-mods/{turn,flow}.json`, solo
-lectura), y ejecuta `flow-inject.js` en la página con
-`executeJavaScript` en cada `did-finish-load` y `did-navigate-in-page`.
-El script inyectado se protege contra doble instalación.
-- `flow-inject.js` observa el DOM con `MutationObserver`, encuentra el
-cuadro de texto (textarea, contenteditable, con varias estrategias) y
-pone el botón junto al micrófono (o junto a Enviar si no hay micro).
-Escribe con el setter nativo + evento `input` para que React lo note, y
-envía pulsando el botón de Enviar de la página (o Enter si no lo
-encuentra). Detecta el fin del streaming buscando el botón Detener de
-la página — excluyendo los botones de la propia UI de Flow.
+- `main.js` crea el `FlowStore` del perfil, expone `muse-flow:list` y
+  `muse-flow:save` por IPC, y ejecuta `flow-inject.js` en la página en cada
+  `did-finish-load` / `did-navigate-in-page`. El script se protege contra
+  doble instalación.
+- `flow-preload.js` es el único puente: `contextBridge` expone `list` y `save`.
+  La página de Meta no ve Node, ni el broker de credenciales, ni el filesystem.
+- `flow-store.js` valida con `validateFlows()` y escribe con `tmp + rename` en
+  modo `0600`. Lo comparten el shell y el daemon (misma validación en los dos).
+- `flow-inject.js` no usa `innerHTML` con datos: los títulos y descripciones se
+  pintan con `textContent`. El único `innerHTML` es de iconos SVG propios y de
+  la línea de estado (construida en el propio archivo).
 - Una rutina **nunca** amplía un grant ni toca `flow.json`/`turn.json`.
-El picker solo lee su estado para mostrarlo.
-
-## Diálogo de aprobación rediseñado
-
-El daemon ya no pregunta con la caja plana de zenity cuando el shell está
-arriba: pregunta con una ventana Electron (`approval-dialog.html`) con el
-mismo lenguaje visual del picker — fondo oscuro `#0b0b0f`, acento verde
-neón `#39ff88`, comando en monoespaciada con scroll (máx. 220 px), carpeta
-y huella discretas abajo, botones **Rechazar** / **Permitir** grandes y
-claros, y **Aprobar todo este turno** solo cuando la petición está dentro
-de una carpeta ya autorizada. La cuenta atrás del auto-deny (110 s) se ve
-ticking arriba del cierre.
-
-- **Solo ratón, como quedó acordado**: la página anula todos los eventos
-de teclado y los botones llevan `tabindex="-1"`; además el proceso
-principal devuelve el foco a la ventana que estabas usando con xdotool
-(el mismo truco de `ask-dialog.js`). Sin xdotool, el anulado de teclado
-en la página sigue valiendo.
-- **Fail-closed**: cerrar la ventana, el timeout, un fallo de carga o una
-cancelación resuelven en negar.
-- **Fallback**: si el shell está caído o es viejo (no conoce
-`approval.ask`), el canal de escritorio (`lib/approval-desktop.js`)
-pregunta con zenity exactamente como antes. Si otro canal (Telegram)
-responde primero, el canal de escritorio se abstiene sin abrir un
-segundo diálogo.
-- El diálogo corre con `contextIsolation` + preload mínimo: la página
-solo puede recibir los datos y responder con un clic.
-- Probarlo sin ejecutar nada: `muse-node desktop test` (pide Permitir,
-Rechazar o Aprobar todo este turno con un comando de ejemplo).
+- Escribe en el compositor con el setter nativo + evento `input` (para que React
+  lo note) y envía con el botón Enviar de la página (o Enter si no lo encuentra).
 
 ## Archivos
 
 | Archivo | Qué es |
 |---|---|
-| `client/flows.json` | Rutinas built-in. |
-| `client/flow-inject.js` | UI inyectada: botón Flow + picker, barra de estado, y el **botón attach** que reemplaza el "+" de la página con su menú (archivo / carpeta / portapapeles). Exporta las funciones puras en Node para los tests. |
-| `client/approval-dialog.html` | Diálogo de aprobación (solo HTML/CSS/JS, sin recursos externos). |
-| `client/approval-preload.js` | Puente mínimo del diálogo (responder + recibir datos). |
-| `client/approval-dialog.js` | Ventana del diálogo en el proceso principal (foco con xdotool, timeout, cancelación). |
-| `client/main.js` | Inyecta Flow al navegar; método `approval.ask` en el broker. |
-| `client/broker.js` | La señal de cancelación viaja en ambos sentidos (el diálogo se cierra si otro canal responde). |
+| `client/flows.json` | Plantilla de rutinas de primera ejecución. |
+| `client/flow-store.js` | Almacén del perfil: `load`/`ensure`/`save`/`upsert`/`remove`/`reset`. |
+| `client/flow-inject.js` | UI inyectada: pill único, menú + submenús, editor de rutinas, chip de estado. Exporta las funciones puras para los tests. |
+| `client/flow-preload.js` | Puente mínimo `contextBridge` (`list`, `save`). |
+| `client/main.js` | `FlowStore`, handlers IPC, inyección al navegar, `approval.ask`. |
+| `client/approval-dialog.html` / `.js` / `approval-preload.js` | Diálogo de aprobación (solo ratón). |
 | `daemon/lib/approval-desktop.js` | Canal de escritorio con fallback a zenity. |
-| `daemon/lib/approval.js` | Exporta `TURN_BUTTON` (sin cambios de comportamiento). |
-| `daemon/bin/muse-node` | El canal de escritorio es el primero; `muse-node desktop test`. |
-| `client/test/flow-inject.test.js` | Tests del Flow con DOM falso (ciclo completo). |
-| `client/test/approval-dialog.test.js` | Tests estructurales del diálogo. |
-| `daemon/test/approval-desktop.test.js` | Tests del canal (broker, fallback, no doble diálogo). |
+| `client/test/*.test.js` | Tests del menú/editor/store y del diálogo. |
 
 ## Verificación
 
 ```bash
 node --check apps/muse/client/*.js apps/muse/daemon/lib/approval-desktop.js
-node --test apps/muse/client/test/*.test.js   # Flow 17 + diálogo 6
-cd apps/muse/daemon && npm test               # suite completa
+node --test apps/muse/client/test/*.test.js   # 28 tests
+cd apps/muse/daemon && npm test               # 102 tests
 ```
-
-Smoke test del shell (perfil temporal, Xvfb; no toca la GUI viva):
-arranca el shell del worktree, verifica `[muse-flow]` en el log y
-`window.__museFlow.status()`, y pide un `approval.ask` de prueba con
-timeout corto para ver el diálogo aparecer y negarse solo. Ver FLOW.md de
-la rama para el comando exacto.
 
 ## Pendiente de verificar en vivo (con la GUI ya aplicada)
 
-- Que el botón se adjunte junto al micrófono en el DOM real de muse.ai
-(los selectores se probaron contra un DOM falso; el `status()` lo
-confirma: `attached` y `composerFound`).
-- Clic real en Permitir/Rechazar del diálogo nuevo (el smoke test cubre
-apertura + auto-deny por timeout; el clic lo confirma la primera
-aprobación real).
-- El picker con las rutinas personalizadas de `~/.config/muse-desktop/flows.json`.
+- Que el pill se adjunte donde estaba el "＋" en el DOM real de muse.ai
+  (`window.__museFlow.status()` → `attached`, `menuButton`, `pageAttachHidden`).
+- El clic real en Permitir/Rechazar del diálogo de aprobación.
+- Que "Pegar desde el portapapeles" funcione con foco real del documento
+  (la API lo exige; sin foco falla con chip de error, no rompe nada).

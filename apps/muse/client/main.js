@@ -3,7 +3,7 @@
 // no Electron fingerprint, login (auth.meta.com / accountscenter) inside the
 // window, auth popups allowed. The protocol-native client (edge-chat WS,
 // native composer) grows inside this same shell.
-const { app, BrowserWindow, Menu } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('os');
 const path = require('path');
@@ -19,6 +19,7 @@ const {
 const { TurnApproval } = require('../daemon/lib/turn-approval');
 const { FlowMode } = require('../daemon/lib/flow');
 const { defaultStateDirectory } = require('../daemon/lib/workspace-authority');
+const { FlowStore } = require('./flow-store');
 
 const PROFILE = process.env.MUSE_PROFILE || path.join(
   process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
@@ -50,15 +51,26 @@ function flowStatus() {
   return { turn, flow };
 }
 
+const flowStore = () => new FlowStore({ profileDir: PROFILE, templateFile: FLOW_DEFAULTS });
+
 function flowConfig() {
-  const defaults = readJsonSafe(FLOW_DEFAULTS) || { routines: [] };
-  const customs = readJsonSafe(path.join(PROFILE, 'flows.json'));
+  const store = flowStore();
+  let loaded = { routines: [], source: 'template' };
+  try { store.ensure(); loaded = store.load(); } catch (error) {
+    console.error('[muse-flow] no se pudo leer flows.json:', error.message);
+  }
   return {
-    builtIns: defaults.routines || [],
-    customs: (customs && customs.routines) || [],
+    builtIns: [],
+    customs: loaded.routines || [],
     status: flowStatus(),
+    flowsPathLabel: store.file,
   };
 }
+
+// The page reads/writes routines through the preload bridge; the handlers
+// live here (main process), validated and atomic via FlowStore.
+ipcMain.handle('muse-flow:list', () => flowStore().load());
+ipcMain.handle('muse-flow:save', (_event, routines) => flowStore().save(routines));
 
 async function installFlow(win) {
   if (!win || win.isDestroyed()) return;
@@ -125,6 +137,7 @@ function makeWindow(url) {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
+      preload: path.join(__dirname, 'flow-preload.js'),
     },
   });
   hardenSession(w.webContents.session);

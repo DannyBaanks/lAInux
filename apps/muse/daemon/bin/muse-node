@@ -18,6 +18,7 @@ const { MuseNodeService } = require('../lib/node-service');
 const { createDesktopChannel } = require('../lib/approval-desktop');
 const { createApprovalBroker } = require('../lib/approval-broker');
 const { FlowMode, parseMinutes } = require('../lib/flow');
+const { FlowStore } = require('../../client/flow-store');
 const { TurnApproval } = require('../lib/turn-approval');
 const { UndoLog } = require('../lib/undo-log');
 const telegram = require('../lib/telegram');
@@ -25,6 +26,12 @@ const keyring = require('../lib/keyring');
 
 const TELEGRAM_ACCOUNT = 'telegram-bot-token';
 function flowFile() { return path.join(defaultStateDirectory(), 'flow.json'); }
+// El mismo flows.json del perfil del shell: rutinas compartidas entre la GUI
+// y la terminal, con la misma validación.
+function routinesStore() {
+  const profile = process.env.MUSE_PROFILE || path.join(process.env.XDG_CONFIG_HOME || path.join(require('node:os').homedir(), '.config'), 'muse-desktop');
+  return new FlowStore({ profileDir: profile, templateFile: path.join(__dirname, '..', '..', 'client', 'flows.json') });
+}
 // "Approve everything for this turn" state and the undo log live next to
 // flow.json, inside the protected authority directory.
 function turnFile() { return path.join(defaultStateDirectory(), 'turn.json'); }
@@ -364,9 +371,42 @@ function flowCommand(sub, args) {
     console.log('Flow OFF: vuelvo a pedir permiso.');
   } else if (!sub || sub === 'status') {
     console.log(JSON.stringify(flow.status()));
+  } else if (sub === 'routines') {
+    return routinesCommand(args);
   } else {
-    throw new Error('usage: muse-node flow on [30m|2h] [--shell] | off | status');
+    throw new Error('usage: muse-node flow on [30m|2h] [--shell] | off | status | routines <list|path|set|reset>');
   }
+}
+
+function routinesCommand(args) {
+  const store = routinesStore();
+  const action = args[0] || 'list';
+  if (action === 'list') {
+    const loaded = store.load();
+    for (const r of loaded.routines) {
+      console.log(`${r.id} — ${r.title}` + (r.needsTurn ? ' [turno]' : ''));
+      if (r.description) console.log(`    ${r.description}`);
+    }
+    console.log(`(${loaded.routines.length} rutinas · fuente: ${loaded.source} · archivo: ${store.file})`);
+    return;
+  }
+  if (action === 'path') { console.log(store.file); return; }
+  if (action === 'set') {
+    const file = args[1];
+    if (!file) throw new Error('usage: muse-node flow routines set <archivo.json>');
+    const data = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+    const res = store.save(data.routines);
+    if (!res.ok) throw new Error('rutinas inválidas: ' + res.errors.join('; '));
+    console.log('guardadas ' + res.routines.length + ' rutinas en ' + store.file);
+    return;
+  }
+  if (action === 'reset') {
+    const res = store.reset();
+    if (!res.ok) throw new Error('no se pudo restaurar: ' + res.errors.join('; '));
+    console.log('plantilla restaurada (' + res.routines.length + ' rutinas) en ' + store.file);
+    return;
+  }
+  throw new Error('usage: muse-node flow routines <list|path|set|reset>');
 }
 
 // Operator commands. They run in the operator's terminal, never through a
