@@ -107,6 +107,57 @@ function switchFlowOff() {
 // pane uses it to say "recordado" instead of implying Danny just clicked it.
 let FLOW_RESTORED = false;
 
+// ---- Flow guardian -------------------------------------------------------
+//
+// Muse proposed a scheduled task that approves commands. That would not work:
+// the approval dialog denies itself after 110 s, so a job polling every minute
+// arrives too late and every request would be refused. Approval has to happen
+// at the instant the gate asks — which is what the gate already does by reading
+// flow.json hot.
+//
+// What a guardian IS good for is the opposite direction: switching OFF. The
+// expiry is already evaluated on every read (status() compares `until` to now),
+// so nothing can be approved past it; this just makes the off happen visibly
+// and early instead of waiting for the next evaluation, and lets the UI say why.
+//
+// Rules, deliberately asymmetric:
+//   - it may only turn the switch OFF; it never turns it on.
+//   - it runs inside the shell (while Muse is open), so it needs no cron,
+//     no systemd unit and no privileges.
+//   - every stop is logged with a reason the UI can show.
+const FLOW_GUARDIAN_MS = 60 * 1000;
+let flowGuardian = null;
+let flowStoppedBy = null; // { reason, at } — why the last stop happened
+
+function startFlowGuardian() {
+  if (flowGuardian) return;
+  flowGuardian = setInterval(() => {
+    try {
+      const flow = flowControl();
+      const state = flow.status();
+      if (!state.active) return;
+      // status() already reports inactive for an expired or malformed file, so
+      // reaching here means the window is genuinely still open. Nothing to do:
+      // the guardian exists for the case where the window is gone but the file
+      // survived (clock jump, hand-edited file, another writer).
+      const until = Date.parse(state.until);
+      if (Number.isFinite(until) && until - Date.now() > 0) return;
+      flow.disable();
+      flowStoppedBy = { reason: 'expired', at: new Date().toISOString() };
+      try { flowPreference().remember(false, { minutes: SWITCH_MINUTES, mode: 'total' }); } catch { /* best effort */ }
+      console.log('[muse-flow] guardián: Modo Flow apagado (expiró)');
+    } catch (error) {
+      // A guardian failure must never take the shell down.
+      console.error('[muse-flow] guardián:', error.message);
+    }
+  }, FLOW_GUARDIAN_MS);
+  flowGuardian.unref?.();
+}
+
+function stopFlowGuardian() {
+  if (flowGuardian) { clearInterval(flowGuardian); flowGuardian = null; }
+}
+
 // At startup: put the switch back where Danny left it, but only when that was
 // recent and only for a normal window. Never widens anything — a restored
 // switch is the same switch, with the same hard denials upstream.
@@ -381,10 +432,12 @@ if (!gotLock) {
     // Put the switch back where it was left, before the first page load, so
     // the first status the UI reads is already the restored one.
     restoreFlowOnStart();
+    startFlowGuardian();
     win = makeWindow(HOME_URL);
   });
 
   app.on('before-quit', () => {
+    stopFlowGuardian();
     broker?.close();
   });
 

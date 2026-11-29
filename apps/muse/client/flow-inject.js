@@ -453,16 +453,29 @@
     '.muse-btn.icon:hover{color:#ffffff}',
     '.muse-editor .actions{display:flex;gap:8px;margin-top:12px}',
     '.muse-editor .actions .spacer{flex:1}',
-    // Status chip above the composer while a flow runs.
-    '.muse-flow-chip{display:flex;align-items:center;gap:8px;background:#383838cc;border:1px solid rgba(255,255,255,.12);border-left:3px solid #ffffff;border-radius:10px;color:#ffffff;font:13px/1.4 Optimistic,system-ui,sans-serif;padding:8px 10px;margin:0 0 8px;box-shadow:0 6px 20px rgba(0,0,0,.4);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}',
-    '.muse-flow-chip.err{border-left-color:#ff6b6b}',
-    '.muse-flow-chip .tx{flex:1;min-width:0}',
+    // Status bubble above the composer while a flow runs.
+    //
+    // It used to be a full-width bar inserted into the composer's flow, with a
+    // 3px white left border — which read as a white-edged banner, not as ours.
+    // Now it is a small badge: floating, right-aligned (over the corner where
+    // the send button and the cursor are), intrinsic width, hairline border,
+    // and it drops in with the same cubic-bezier the switch uses.
+    '.muse-flow-chip{position:fixed;z-index:2147483647;display:inline-flex;align-items:center;gap:8px;max-width:min(420px,78vw);width:max-content;background:#383838f2;border:1px solid rgba(255,255,255,.10);border-radius:999px;color:#ffffff;font:13px/1.35 Optimistic,system-ui,sans-serif;padding:7px 8px 7px 12px;box-shadow:0 10px 28px rgba(0,0,0,.38),0 1px 0 rgba(255,255,255,.04) inset;backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);animation:muse-flow-pop .22s cubic-bezier(.32,.72,0,1)}',
+    '.muse-flow-chip .tx{min-width:0;overflow-wrap:anywhere}',
     '.muse-flow-chip .muted{color:rgba(242,247,255,.7);font-size:12px}',
-    '.muse-flow-chip button{flex:0 0 auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:#ffffff;border-radius:8px;padding:6px 10px;font:600 12.5px/1 Optimistic,system-ui,sans-serif;cursor:pointer}',
-    '.muse-flow-chip button:hover{background:rgba(255,255,255,.12)}',
+    '.muse-flow-chip button{flex:0 0 auto;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#ffffff;border-radius:999px;padding:5px 10px;font:600 12px/1 Optimistic,system-ui,sans-serif;cursor:pointer}',
+    '.muse-flow-chip button:hover{background:rgba(255,255,255,.16)}',
     '.muse-flow-chip button.go{background:#ffffff;color:#000000;border-color:#ffffff}',
+    // The dismiss control is a bare glyph, not another pill: at 18px it stops
+    // competing with the message and keeps the badge narrow.
+    '.muse-flow-chip button.close{width:18px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:rgba(242,247,255,.6);font-size:14px;line-height:1}',
+    '.muse-flow-chip button.close:hover{background:rgba(255,255,255,.12);color:#ffffff}',
+    '.muse-flow-chip.err{border-color:rgba(255,107,107,.42)}',
+    '.muse-flow-chip.err .tx{color:#ffc9c9}',
     '.muse-flow-chip.flash{animation:muse-flow-flash .5s ease 2}',
-    '@keyframes muse-flow-flash{50%{border-color:rgba(255,255,255,.7);box-shadow:0 0 0 3px rgba(255,255,255,.18)}}',
+    '@keyframes muse-flow-pop{from{opacity:0;transform:translateY(6px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}',
+    '@keyframes muse-flow-flash{50%{box-shadow:0 0 0 3px rgba(255,255,255,.18),0 10px 28px rgba(0,0,0,.38)}}',
+    '@media (prefers-reduced-motion:reduce){.muse-flow-chip{animation:none}}',
     // ---- Connectors pane -------------------------------------------------
     // A connector row is the same anatomy as a menu item but it is not a
     // button: the row explains, the trailing control acts.
@@ -1126,17 +1139,56 @@
       });
       var x = doc.createElement('button');
       x.type = 'button';
+      x.className = 'close';
       x.setAttribute('aria-label', 'Cerrar aviso');
       x.textContent = '\u00d7';
       x.addEventListener('click', hideChip);
       chip.appendChild(x);
+      // Floating badge, anchored to the composer's top-right corner: that is
+      // where the send button and the pointer already are, so the message
+      // appears next to what the operator is looking at instead of pushing the
+      // composer down as a full-width bar.
+      doc.body.appendChild(chip);
+      positionChip();
+      armChipTimer(kind);
+    }
+
+    // Anchors the badge just above the composer, right-aligned with it and
+    // clamped to the viewport. Re-run on resize (and when the chip is shown).
+    function positionChip() {
+      if (!chip) return;
       var composer = findComposer(doc);
-      var row = composer ? closestButtonRow(composer) : null;
-      if (row && row.parentElement) row.parentElement.insertBefore(chip, row);
-      else { chip.style.position = 'fixed'; chip.style.left = '50%'; chip.style.transform = 'translateX(-50%)'; chip.style.bottom = '86px'; chip.style.width = 'min(640px, 92vw)'; chip.style.zIndex = '2147483647'; doc.body.appendChild(chip); }
+      if (!composer || typeof composer.getBoundingClientRect !== 'function') {
+        chip.style.left = '50%';
+        chip.style.transform = 'translateX(-50%)';
+        chip.style.bottom = '96px';
+        chip.style.top = 'auto';
+        return;
+      }
+      var r = composer.getBoundingClientRect();
+      var width = chip.offsetWidth || 240;
+      // 12px of breathing room from the composer's right edge, never off-screen.
+      var left = r.right - width;
+      var maxLeft = (win.innerWidth || 1280) - width - 12;
+      if (left > maxLeft) left = maxLeft;
+      if (left < 12) left = 12;
+      chip.style.left = Math.round(left) + 'px';
+      chip.style.transform = 'none';
+      chip.style.top = 'auto';
+      chip.style.bottom = Math.round(((win.innerHeight || 860) - r.top) + 8) + 'px';
+    }
+
+    // Status messages are transient: they leave on their own so the composer
+    // stays clean. Errors stay until dismissed or until the next message.
+    var chipTimer = null;
+    function armChipTimer(kind) {
+      if (chipTimer) { clearTimeout(chipTimer); chipTimer = null; }
+      if (kind === 'error') return;
+      chipTimer = setTimeout(function () { chipTimer = null; hideChip(); }, 4200);
     }
 
     function hideChip() {
+      if (chipTimer) { clearTimeout(chipTimer); chipTimer = null; }
       if (chip && chip.parentElement) chip.parentElement.removeChild(chip);
       chip = null;
     }
