@@ -17,6 +17,10 @@ and native modules shipped per platform.
 
 `install` is not implemented yet: it lands after the first successful Linux run.
 
+**Status 2026-11-29: the shell boots on Linux and the window renders** — local dsh
+host on `127.0.0.1` with a token, welcome screen, no crash log. Reproduced steps,
+patches and the remaining gaps: [`docs/RUN.md`](docs/RUN.md).
+
 ## Provenance rules
 
 - Nothing upstream is tracked in git.
