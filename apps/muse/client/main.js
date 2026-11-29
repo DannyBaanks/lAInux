@@ -17,7 +17,7 @@ const {
   standardSession,
 } = require('../daemon/lib/credentials');
 const { TurnApproval } = require('../daemon/lib/turn-approval');
-const { FlowMode, SWITCH_MINUTES } = require('../daemon/lib/flow');
+const { FlowMode, FlowPreference, SWITCH_MINUTES, MAX_MINUTES } = require('../daemon/lib/flow');
 const { defaultStateDirectory } = require('../daemon/lib/workspace-authority');
 const { HubClient } = require('../daemon/lib/isymcp');
 const { FlowStore } = require('./flow-store');
@@ -50,7 +50,7 @@ function flowStatus() {
   let flow = { active: false };
   try { turn = new TurnApproval({ file: path.join(stateDir, 'turn.json') }).status(); } catch { /* off */ }
   try { flow = new FlowMode({ file: path.join(stateDir, 'flow.json') }).status(); } catch { /* off */ }
-  return { turn, flow };
+  return { turn, flow, flowRestored: Boolean(FLOW_RESTORED) };
 }
 
 // The Flow switch writes only through FlowMode, which enforces the cap, the
@@ -60,6 +60,12 @@ function flowControl() {
   return new FlowMode({ file: path.join(defaultStateDirectory(), 'flow.json') });
 }
 
+// The remembered position lives next to flow.json, inside the same protected
+// directory: the page cannot reach either one.
+function flowPreference() {
+  return new FlowPreference({ file: path.join(defaultStateDirectory(), 'flow-preference.json') });
+}
+
 function switchFlowOn(minutes) {
   try {
     const wanted = Number(minutes);
@@ -67,6 +73,11 @@ function switchFlowOn(minutes) {
     // mode "total": the switch Danny asked for — write, shell and IsyMCP stop
     // asking. Credential paths and the boundary are still denied upstream.
     const flow = flowControl().enable(value, 'desktop', 'all', 'total');
+    FLOW_RESTORED = false;
+    // Remember the intent too, so reopening Muse brings it back.
+    try { flowPreference().remember(true, { minutes: value, mode: 'total' }); } catch (error) {
+      console.error('[muse-flow] no se pudo recordar el switch:', error.message);
+    }
     console.log(`[muse-flow] Modo Flow ON (total) hasta ${flow.until}`);
     return { ok: true, flow };
   } catch (error) {
@@ -78,11 +89,50 @@ function switchFlowOn(minutes) {
 function switchFlowOff() {
   try {
     const flow = flowControl().disable();
+    FLOW_RESTORED = false;
+    // Turning it off is a decision too: remember it, or the next start would
+    // re-arm the switch Danny just turned off.
+    try { flowPreference().remember(false, { minutes: SWITCH_MINUTES, mode: 'total' }); } catch (error) {
+      console.error('[muse-flow] no se pudo recordar el switch:', error.message);
+    }
     console.log('[muse-flow] Modo Flow OFF');
     return { ok: true, flow };
   } catch (error) {
     console.error('[muse-flow] no se pudo apagar Modo Flow:', error.message);
     return { ok: false, error: error.message, flow: flowStatus().flow };
+  }
+}
+
+// Set by restoreFlowOnStart() when THIS launch brought the switch back. The
+// pane uses it to say "recordado" instead of implying Danny just clicked it.
+let FLOW_RESTORED = false;
+
+// At startup: put the switch back where Danny left it, but only when that was
+// recent and only for a normal window. Never widens anything — a restored
+// switch is the same switch, with the same hard denials upstream.
+function restoreFlowOnStart() {
+  try {
+    const live = flowControl().status();
+    if (live.active) {
+      // Muse was closed and reopened inside the window: nothing to do, and the
+      // expiry must NOT be pushed forward just because we started.
+      console.log(`[muse-flow] Modo Flow ya estaba activo hasta ${live.until}; no se toca`);
+      return { restored: false, reason: 'already-active', flow: live };
+    }
+    const plan = flowPreference().planRestore({ hasLiveSwitch: false });
+    if (!plan.restore) {
+      if (plan.reason === 'expired') console.log('[muse-flow] el switch recordado era viejo; se queda apagado');
+      return { restored: false, reason: plan.reason, flow: live };
+    }
+    const minutes = Math.min(Math.max(1, Number(plan.minutes) || SWITCH_MINUTES), MAX_MINUTES);
+    const flow = flowControl().enable(minutes, 'desktop', 'all', plan.mode === 'total' ? 'total' : 'granted');
+    FLOW_RESTORED = true;
+    console.log(`[muse-flow] Modo Flow restaurado (${flow.mode}) hasta ${flow.until}`);
+    return { restored: true, flow };
+  } catch (error) {
+    // A failed restore must never block the window from opening.
+    console.error('[muse-flow] no se pudo restaurar Modo Flow:', error.message);
+    return { restored: false, reason: 'error', error: error.message };
   }
 }
 
@@ -328,6 +378,9 @@ if (!gotLock) {
     } catch (error) {
       console.error('[muse] credential broker failed:', error.message);
     }
+    // Put the switch back where it was left, before the first page load, so
+    // the first status the UI reads is already the restored one.
+    restoreFlowOnStart();
     win = makeWindow(HOME_URL);
   });
 

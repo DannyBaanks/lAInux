@@ -835,8 +835,8 @@
       var swTxt = el(doc, 'span', 'muse-conn-txt');
       swTxt.appendChild(el(doc, 'span', 'ti', 'Modo Flow'));
       swTxt.appendChild(el(doc, 'span', 'de', mode.active
-        ? 'Auto-acepta todo · quedan ' + formatRemaining(mode.remainingMs)
-        : 'El agente te pide permiso en cada acción'));
+        ? 'Auto-acepta todo · quedan ' + formatRemaining(mode.remainingMs) + (mode.restored ? ' · recordado' : '')
+        : 'El agente pide permiso en cada acción'));
       switchRow.appendChild(swTxt);
       var sw = el(doc, 'button', 'muse-switch');
       sw.type = 'button';
@@ -894,6 +894,9 @@
         mode: fl.mode || 'granted',
         remainingMs: Number(fl.remainingMs) || 0,
         busy: Boolean(state.flowBusy),
+        // True when this window restored the switch from the remembered
+        // position: the pane says so instead of implying Danny just clicked.
+        restored: Boolean(status.flowRestored),
       };
     }
 
@@ -1320,6 +1323,7 @@
             mode: fl.mode || 'granted',
             remainingMs: Number(fl.remainingMs) || 0,
             busy: Boolean(state.flowBusy),
+            restored: Boolean(status.flowRestored),
           },
         };
       },

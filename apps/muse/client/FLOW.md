@@ -113,6 +113,36 @@ El switch se apaga solo: ventana por defecto de **2 h** (`SWITCH_MINUTES`),
 tope duro de 8 h, y `muse-node flow off` lo apaga desde la terminal. Un
 archivo malformado significa *off*.
 
+### El switch recuerda su última posición
+
+Al cerrar y reabrir Muse, el switch vuelve donde lo dejaste. Se guardan **dos
+cosas distintas**, y separarlas es el diseño:
+
+| Archivo | Qué es |
+|---|---|
+| `flow.json` | El switch **vivo**: scope + caducidad absoluta. Desaparece cuando vence, porque un switch vencido no es un estado. |
+| `flow-preference.json` | La **intención**: "lo quiere encendido", con la ventana elegida y cuándo la eligió. Sobrevive al vencimiento a propósito. |
+
+Los dos viven en el directorio de autoridad protegido: la página no alcanza
+ninguno.
+
+Límites, porque "recuerda mi aprobación" es justo donde estas cosas se
+descontrolan:
+
+- **Solo si es reciente.** Pasadas 12 h (`MAX_RESTORE_AGE_MS`) la preferencia
+  se ignora *y se reescribe como apagada*, para que no reaparezca después.
+  Rearmar poder total en una máquina que estuvo tres días cerrada no es
+  recordar: es una sorpresa.
+- **Siempre acotado.** Lo restaurado vuelve por `SWITCH_MINUTES`, no para
+  siempre; el vencimiento normal sigue aplicando.
+- **Un OFF explícito gana.** Apagar el switch también se recuerda, así que no
+  resucita en el siguiente arranque.
+- **Nunca regala tiempo.** Si Muse se reabre dentro de la ventana y el switch
+  sigue vivo, no se toca: su caducidad no se empuja hacia adelante.
+
+Cuando la ventana actual viene de una restauración, el panel lo dice
+(`· recordado`) en vez de insinuar que acabas de pulsarlo.
+
 ## Rutinas: datos, no código
 
 Las rutinas **ya no están hardcodeadas en el repo**. La fuente de verdad es

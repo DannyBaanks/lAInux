@@ -118,4 +118,95 @@ function parseMinutes(text) {
 // is exactly what this cap exists to prevent.
 const SWITCH_MINUTES = 120;
 
-module.exports = { FlowMode, parseMinutes, MAX_MINUTES, MODES, TOTAL_ACTIONS, SWITCH_MINUTES };
+// ---- remembered switch position -------------------------------------------
+//
+// Danny asked for the switch to remember where he left it. Two very different
+// things get stored, and keeping them apart is the whole design:
+//
+//   flow.json         the LIVE switch: scope + an absolute expiry. Disappears
+//                     when it lapses, because a lapsed switch is not a state.
+//   flow-preference   the INTENT: "he wants it on", with the window he chose
+//                     and when he chose it. Outlives the window on purpose.
+//
+// A preference only comes back when it is recent. Re-arming total power for a
+// machine that sat closed for three days is not "remembering" — it is a
+// surprise. Past MAX_RESTORE_AGE_MS the preference is ignored (and the file is
+// rewritten as off, so it cannot resurface later either).
+//
+// Every restore is still bounded by the normal window: the switch comes back
+// for SWITCH_MINUTES, not forever.
+const MAX_RESTORE_AGE_MS = 12 * 60 * 60 * 1000; // 12 h: covers "closed it last night"
+
+class FlowPreference {
+  constructor({ file, now = () => Date.now() }) {
+    this.file = file;
+    this.now = now;
+  }
+
+  read() {
+    let info;
+    try { info = fs.lstatSync(this.file); } catch { return null; }
+    // Same hard stops as the live switch: a real file we own, small, not linked.
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) return null;
+    if (typeof process.getuid === 'function' && info.uid !== process.getuid()) return null;
+    let value;
+    try { value = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return null; }
+    const savedAt = Date.parse(value?.saved_at);
+    if (!Number.isFinite(savedAt)) return null;
+    const minutes = Math.round(Number(value?.minutes));
+    return {
+      enabled: value?.enabled === true,
+      minutes: Number.isFinite(minutes) && minutes >= 1 && minutes <= MAX_MINUTES ? minutes : SWITCH_MINUTES,
+      mode: value?.mode === 'total' ? 'total' : 'granted',
+      savedAt: new Date(savedAt).toISOString(),
+      ageMs: this.now() - savedAt,
+    };
+  }
+
+  write(value) {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const temporary = `${this.file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify({
+      enabled: value.enabled === true,
+      minutes: value.minutes ?? SWITCH_MINUTES,
+      mode: value.mode === 'total' ? 'total' : 'granted',
+      saved_at: new Date(this.now()).toISOString(),
+    }), { mode: 0o600 });
+    fs.renameSync(temporary, this.file);
+    return this.read();
+  }
+
+  // Called on every operator toggle, in both directions: turning it OFF is a
+  // decision worth remembering just as much as turning it on.
+  remember(enabled, { minutes = SWITCH_MINUTES, mode = 'total' } = {}) {
+    return this.write({ enabled: Boolean(enabled), minutes, mode });
+  }
+
+  forget() {
+    try { fs.unlinkSync(this.file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    return null;
+  }
+
+  // The decision main.js makes at startup. Returns one of:
+  //   { restore: true,  minutes, mode, preference }
+  //   { restore: false, reason: 'off' | 'expired' | 'absent' | 'already-active' }
+  // `hasLiveSwitch` is the caller's check of flow.json: an active switch is
+  // never re-armed (that would push its expiry forward for free).
+  planRestore({ hasLiveSwitch = false, maxAgeMs = MAX_RESTORE_AGE_MS } = {}) {
+    if (hasLiveSwitch) return { restore: false, reason: 'already-active' };
+    const preference = this.read();
+    if (!preference) return { restore: false, reason: 'absent' };
+    if (!preference.enabled) return { restore: false, reason: 'off' };
+    if (!Number.isFinite(preference.ageMs) || preference.ageMs > maxAgeMs) {
+      // Stale intent: drop it so a later start cannot pick it up either.
+      this.write({ enabled: false, minutes: preference.minutes, mode: preference.mode });
+      return { restore: false, reason: 'expired' };
+    }
+    return { restore: true, minutes: preference.minutes, mode: preference.mode, preference };
+  }
+}
+
+module.exports = {
+  FlowMode, FlowPreference, parseMinutes, MAX_MINUTES, MODES, TOTAL_ACTIONS,
+  SWITCH_MINUTES, MAX_RESTORE_AGE_MS,
+};
