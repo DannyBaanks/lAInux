@@ -2,11 +2,13 @@
 
 **AI apps, but make them Linux.** 🐧
 
-Seven reproducible recipes to adapt AI desktop applications that lack an official Linux build for the targeted package versions. lAInux works **locally, on your machine**, using vendor-provided inputs and auditable scripts—not repackaged proprietary applications.
+Eight reproducible recipes to adapt AI desktop applications that lack an official Linux build for the targeted package versions. lAInux works **locally, on your machine**, using vendor-provided inputs and auditable scripts—not repackaged proprietary applications.
 
-*En español: siete recetas para llevar clientes de IA a Linux sin redistribuir los binarios propietarios de sus fabricantes.*
+*En español: ocho recetas para llevar clientes de IA a Linux sin redistribuir los binarios propietarios de sus fabricantes.*
 
 **The seven-app milestone (2026-11-27):** **⭐ Muse (Meta)** · Qwen · Manus · Dola · Gemini desktop · Doubao · Kimi.
+
+**Eighth app (2026-11-29): DeepSeek Harness** — official Windows build only, Electron 44.7.0 + bundled `dsh` runtime, now running on Linux with a signed-in account and real turns.
 
 > **What the milestone means:** all seven have recipes committed to this corpus. It does **not** mean every feature, account-login path or desktop integration has been validated. [See the evidence-based compatibility matrix](docs/COMPATIBILITY.md).
 
@@ -43,7 +45,7 @@ A Windows- or macOS-only installer does not always imply OS-locked application l
 
 **Ground rules:** no vendor-owned binaries in Git; pin and verify upstream inputs; fail closed on unexpected changes; stage installs with rollback; preserve the user's profile. A Linux-native window is not necessarily sandboxed or fully feature-compatible.
 
-## The seven recipes
+## The eight recipes
 
 Each app gets a recipe under `apps/<app>/`. A recipe takes the vendor's official
 package (Windows or macOS), fetches everything else from its official source, verifies each
@@ -61,6 +63,7 @@ other vendor byte is ever committed (`tests/test_manus_recipe.sh` checks it).
 | **Doubao 豆包** | Doubao's package from its CDN (we fetch it, pinned to the MD5 its update API publishes + our SHA-256) | Doubao's own UI on Linux Electron 45 + the same lAInux host as Dola (brand `doubao`) | [`apps/doubao`](apps/doubao/transmute.sh) |
 | **Gemini desktop** | Google's package from `dl.google.com` (we fetch it, pinned to the hash Google's update server publishes) | Linux Electron 44 + untouched `app.asar`; Google sign-in inside the app | [`apps/gemini`](apps/gemini/README.md) |
 | **Kimi + Kimi Work** | Moonshot's installer from its CDN (we fetch it, pinned to the MD5 its CDN serves + our SHA-256) | Linux Electron 43 + untouched `app.asar`; Kimi Work's local agent (daimon) on Linux CPython/uv with Kimi's Electron as Node; Google sign-in in your default browser | [`apps/kimi`](apps/kimi/README.md) |
+| **DeepSeek Harness** | Official NSIS `.exe` from `download.deepseek.com` (you supply it; the publisher ships different bytes per download, so `verify` records which build and the payload hash is the gate) | Linux Electron 44.7.0 + unpacked `app.asar`, Linux node 24.21.0 in the bundled `dsh` runtime, eight native packages swapped at the exact payload versions, two patches in `lib/main.js` | [`apps/deepseek`](apps/deepseek/README.md) |
 
 The matrix above describes the **adaptation strategy**, not an unconditional full-support claim. For known limitations—including Muse's `Node >= 24` / `zenity` node requirements, Qwen's sandbox configuration, Manus's hybrid companion path, Dola's desktop popups, Gemini's Windows-only helpers, Doubao's unverified interactive login and Kimi Claw (not on Linux yet)—read [Compatibility & evidence](docs/COMPATIBILITY.md).
 
@@ -75,12 +78,13 @@ The matrix above describes the **adaptation strategy**, not an unconditional ful
 ./transmute.sh gemini                # fetches Google's package, verifies it, installs
 ./transmute.sh doubao                # fetches Doubao's package, verifies it, installs
 ./transmute.sh kimi                  # fetches Moonshot's installer, verifies it, installs
+./transmute.sh deepseek install      # deploys a staged DeepSeek Harness build (see apps/deepseek/docs/RUN.md)
 ./transmute.sh <app> --uninstall    # removes the install, keeps ~/.config/<App>
 ```
 
 ## ⚖️ Legal Disclaimer & Notice of Non-Affiliation
 
-1. **Non-Affiliation:** This is an independent interoperability project by **ISyCo Labs**. It is **NOT** affiliated with, endorsed by or sponsored by any vendor whose application it supports (including Meta / Muse, Alibaba Group / Qwen, Manus AI, ByteDance / Dola and Doubao, Google / Gemini, and Moonshot AI / Kimi).
+1. **Non-Affiliation:** This is an independent interoperability project by **ISyCo Labs**. It is **NOT** affiliated with, endorsed by or sponsored by any vendor whose application it supports (including Meta / Muse, Alibaba Group / Qwen, Manus AI, ByteDance / Dola and Doubao, Google / Gemini, Moonshot AI / Kimi, and Hangzhou DeepSeek Artificial Intelligence).
 2. **Trademarks:** All product names, marks and images belong to their respective owners.
 3. **Zero Redistribution:** The repository contains only original automation scripts, text patches and checksums. Vendor files are obtained by the end user from the vendor's official channels and transformed locally on the user's own machine.
 4. **User Compliance:** Review and comply with each vendor's Terms of Service and license before downloading and running its client.
