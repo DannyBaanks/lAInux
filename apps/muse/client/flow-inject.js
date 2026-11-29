@@ -1260,9 +1260,48 @@
 
     // Click outside closes the pane; Escape closes (once per pane level is
     // not worth the complexity: Esc closes the whole menu).
+    //
+    // "Outside" is decided by WHERE THE CLICK STARTED, not by what is mounted
+    // when the event reaches the document. An item with a sub-pane re-renders
+    // inside its own click handler, so by the time the event bubbles here the
+    // node that was clicked has been unmounted and `paneNode.contains(e.target)`
+    // is false — which used to close every sub-pane in the very click that
+    // opened it (the "solo pasa con Flow y Conectores" bug). Walking the
+    // composed path is immune to re-rendering.
+    function clickStartedInsideMenu(e) {
+      // Preferred: the composed path, which the browser fixes at dispatch time.
+      var path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+      if (path && path.length) {
+        for (var i = 0; i < path.length; i += 1) {
+          var item = path[i];
+          if (!item || !item.classList) continue;
+          if (item.classList.contains('muse-menu')) return true;
+          if (attachBtn && item === attachBtn) return true;
+        }
+        return false;
+      }
+      // Fallback (and what the unit tests drive): walk up from the target.
+      // A detached node has lost its parent chain, so remember the pane the
+      // item belonged to when it was mounted: `paneNode.isConnected` tells us
+      // whether the click could only have come from inside a re-render.
+      var node = e.target;
+      var guard = 0;
+      while (node && guard < 64) {
+        if (node.classList && node.classList.contains('muse-menu')) return true;
+        if (attachBtn && node === attachBtn) return true;
+        node = node.parentNode || node.parentElement;
+        guard += 1;
+      }
+      return false;
+    }
     doc.addEventListener('click', function (e) {
       if (!state.pane || !paneNode) return;
-      if (paneNode.contains(e.target) || (attachBtn && attachBtn.contains(e.target))) return;
+      // A click whose target is no longer in the document cannot have come
+      // from outside the menu: the menu is open, so it came from the pane that
+      // this very click just re-rendered. Treat it as inside.
+      var target = e.target;
+      if (target && target.isConnected === false) return;
+      if (clickStartedInsideMenu(e)) return;
       closePane();
     });
     doc.addEventListener('keydown', function (e) {
