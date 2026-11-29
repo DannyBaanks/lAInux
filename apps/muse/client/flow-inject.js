@@ -463,6 +463,40 @@
     '.muse-flow-chip button.go{background:#ffffff;color:#000000;border-color:#ffffff}',
     '.muse-flow-chip.flash{animation:muse-flow-flash .5s ease 2}',
     '@keyframes muse-flow-flash{50%{border-color:rgba(255,255,255,.7);box-shadow:0 0 0 3px rgba(255,255,255,.18)}}',
+    // ---- Connectors pane -------------------------------------------------
+    // A connector row is the same anatomy as a menu item but it is not a
+    // button: the row explains, the trailing control acts.
+    '.muse-conn{display:flex;align-items:center;gap:11px;padding:10px;border-radius:10px}',
+    '.muse-conn:hover{background:rgba(255,255,255,.05)}',
+    '.muse-conn .muse-conn-ico{flex:0 0 30px;width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.08);color:#ffffff;overflow:hidden}',
+    '.muse-conn .muse-conn-ico svg{width:17px;height:17px;display:block}',
+    '.muse-conn .muse-conn-txt{flex:1;min-width:0}',
+    '.muse-conn .ti{font-weight:600;font-size:14px;display:flex;align-items:center;gap:6px}',
+    '.muse-conn .de{color:rgba(242,247,255,.7);font-size:12.5px;margin-top:1px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    // A live dot: white when the hub answered, hollow when it did not. No
+    // green: the page has no accent colour and neither does this menu.
+    '.muse-dot{flex:0 0 6px;width:6px;height:6px;border-radius:999px;background:#ffffff}',
+    '.muse-dot.off{background:transparent;box-shadow:inset 0 0 0 1.5px rgba(242,247,255,.45)}',
+    '.muse-dot.err{background:#ff6b6b}',
+    // ---- iOS-style switch ------------------------------------------------
+    // 40x24 track, 20px knob, 2px travel. `role=switch` + aria-checked carry
+    // the state for the keyboard and for screen readers; the visual state is
+    // driven by [aria-checked] so the DOM has one source of truth.
+    '.muse-switch{position:relative;flex:0 0 auto;width:40px;height:24px;padding:0;border:0;border-radius:999px;background:rgba(120,120,128,.4);cursor:pointer;transition:background .22s cubic-bezier(.4,0,.2,1);-webkit-tap-highlight-color:transparent}',
+    '.muse-switch:hover{background:rgba(120,120,128,.52)}',
+    '.muse-switch:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}',
+    '.muse-switch .knob{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:999px;background:#ffffff;box-shadow:0 2px 4px rgba(0,0,0,.28);transition:transform .22s cubic-bezier(.4,0,.2,1),width .16s cubic-bezier(.4,0,.2,1)}',
+    '.muse-switch[aria-checked="true"]{background:#ffffff}',
+    '.muse-switch[aria-checked="true"] .knob{transform:translateX(16px);background:#181819}',
+    // The knob stretches while pressed, exactly like the iOS control.
+    '.muse-switch:active .knob{width:24px}',
+    '.muse-switch[aria-checked="true"]:active .knob{transform:translateX(12px)}',
+    '.muse-switch[aria-disabled="true"]{opacity:.45;cursor:default}',
+    '.muse-switch[aria-busy="true"]{opacity:.7}',
+    '.muse-switch-note{color:rgba(242,247,255,.7);font-size:11.5px;line-height:1.4;margin:2px 10px 8px}',
+    '.muse-switch-note.warn{color:#ffb3b3}',
+    '.muse-conn-actions{display:flex;gap:8px;padding:2px 10px 8px}',
+    '.muse-menu-empty{color:rgba(242,247,255,.7);font-size:12.5px;line-height:1.5;padding:10px}',
   ].join('\n');
 
   function el(doc, tag, className, text) {
@@ -487,6 +521,10 @@
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
+    // IsyMCP: a hub-and-spoke mark, drawn here so the connector needs no asset
+    // and inherits currentColor like every other icon in this menu.
+    isymcp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M12 8.9V4.4"/><path d="M12 15.1v4.5"/><path d="M9.3 10.4L5.4 8.2"/><path d="M14.7 13.6l3.9 2.2"/><circle cx="12" cy="3.2" r="1.3"/><circle cx="12" cy="20.8" r="1.3"/><circle cx="4.2" cy="7.6" r="1.3"/><circle cx="19.8" cy="16.4" r="1.3"/></svg>',
+    info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>',
   };
   function svgIcon(doc, name, cls) {
     var wrap = doc.createElement('span');
@@ -507,12 +545,17 @@
     if (!doc || !win) return null;
     if (win.__museFlowInstalled) return win.__museFlow || null;
     // main.js serialises config to the page, so a function-valued broker never
-    // arrives; the preload exposes the same { list, save } on the page window.
-    // El preload (contextBridge) es el canal real de la GUI y manda sobre
-    // cualquier broker que llegue por config (eso sólo lo usan los tests).
-    var broker = win.__museFlowBrokerIPC__ || config.broker || null; // { list(), save(routines) }
+    // arrives; the preload exposes the same { list, save, flowOn, flowOff } on
+    // the page window. El preload (contextBridge) es el canal real de la GUI y
+    // manda sobre cualquier broker que llegue por config (eso sólo lo usan los
+    // tests).
+    var broker = win.__museFlowBrokerIPC__ || config.broker || null; // { list(), save(), flowOn(), flowOff() }
     var status = config.status || {};
-    var state = { running: null, attached: false, composerFound: false, seenStreaming: false, poll: null, pane: null, routines: [], routinesSource: null };
+    var state = { running: null, attached: false, composerFound: false, seenStreaming: false, poll: null, pane: null, routines: [], routinesSource: null, flowBusy: false };
+    // The switch is 2 h by default: long enough for a working session, short
+    // enough that an unattended machine does not stay open forever.
+    var SWITCH_MINUTES = 120;
+    var connectors = config.connectors || {};
     var routines = [];
 
     // ----- routines data (profile flows.json via the broker) -----
@@ -734,22 +777,156 @@
         }).catch(function () { showChip('error', 'No pude leer el portapapeles (permiso denegado).'); });
       }));
       menu.appendChild(el(doc, 'div', 'muse-menu-sep'));
-      menu.appendChild(makeItem('plug', 'Conectores', 'Gmail, Drive, GitHub\u2026', function () {}, { disabled: true, chev: function () { renderPane('connectors'); } }));
+      menu.appendChild(makeItem('plug', 'Conectores', connectorHint(), function () {}, { chev: function () { renderPane('connectors'); } }));
       var runningTitle = state.running ? state.running.title : null;
       menu.appendChild(makeItem('bolt', 'Rutinas Flow', runningTitle ? runningTitle + ' \u00b7 corriendo' : 'Prompts de un toque, editables', function () {}, { chev: function () { renderPane('routines'); }, running: !!state.running }));
       menu.appendChild(el(doc, 'div', 'muse-menu-foot', 'Todo lo que a\u00f1ades o ejecutas pasa por el chat de Muse, como si lo escribieras t\u00fa.'));
       return menu;
     }
 
-    // ----- Conectores pane (honest placeholder) -----
+    // ----- Conectores pane: IsyMCP is a real connector, the rest is honest ----
+    // Muse's own screen is a server-side marketplace with no custom-MCP path
+    // (docs/PROTOCOL.md §9), so Gmail/Drive/GitHub cannot be wired from this
+    // shell. IsyMCP can: the node declares it as device commands and the hub
+    // runs the tool. The switch is the operator's, never the page's: it calls
+    // the daemon through the preload and renders whatever the daemon answers.
     function buildConnectorsPane() {
       var pane = doc.createElement('div');
       pane.className = 'muse-menu is-sub';
       pane.setAttribute('role', 'menu');
       pane.setAttribute('aria-label', 'Conectores');
       pane.appendChild(makeHead('Conectores', function () { renderPane('main'); }));
-      pane.appendChild(el(doc, 'div', 'muse-menu-empty', 'Pr\u00f3ximamente. El shell a\u00fan no tiene puente a Gmail, Drive o GitHub; cuando lo tenga, cada conector pedir\u00e1 su propio permiso.'));
+
+      var isy = connectors.isymcp || {};
+      var row = el(doc, 'div', 'muse-conn');
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', 'IsyMCP');
+      var ico = el(doc, 'span', 'muse-conn-ico');
+      ico.appendChild(svgIcon(doc, 'isymcp'));
+      row.appendChild(ico);
+      var txt = el(doc, 'span', 'muse-conn-txt');
+      var title = el(doc, 'span', 'ti', 'IsyMCP');
+      var dotState = isy.connected ? 'on' : (isy.error ? 'err' : 'off');
+      title.appendChild(el(doc, 'span', 'muse-dot' + (dotState === 'on' ? '' : ' ' + dotState)));
+      txt.appendChild(title);
+      txt.appendChild(el(doc, 'span', 'de', connectorSummary(isy)));
+      row.appendChild(txt);
+      pane.appendChild(row);
+
+      if (isy.error && !isy.connected) {
+        pane.appendChild(el(doc, 'div', 'muse-switch-note warn', isy.error));
+      }
+      var actions = el(doc, 'div', 'muse-conn-actions');
+      var inspect = el(doc, 'button', 'muse-btn', 'Ver MCPs');
+      inspect.type = 'button';
+      inspect.addEventListener('click', function () { showChip('done', 'IsyMCP: ' + connectorSummary(connectors.isymcp || {}) + ' — pide el catálogo desde el chat.'); });
+      if (!isy.connected) inspect.setAttribute('aria-disabled', 'true');
+      actions.appendChild(inspect);
+      pane.appendChild(actions);
+
+      pane.appendChild(el(doc, 'div', 'muse-menu-sep'));
+
+      // ---- the switch ----
+      var mode = flowMode();
+      var switchRow = el(doc, 'div', 'muse-conn');
+      var swIco = el(doc, 'span', 'muse-conn-ico');
+      swIco.appendChild(svgIcon(doc, 'bolt'));
+      switchRow.appendChild(swIco);
+      var swTxt = el(doc, 'span', 'muse-conn-txt');
+      swTxt.appendChild(el(doc, 'span', 'ti', 'Modo Flow'));
+      swTxt.appendChild(el(doc, 'span', 'de', mode.active
+        ? 'Auto-acepta todo · quedan ' + formatRemaining(mode.remainingMs)
+        : 'El agente te pide permiso en cada acción'));
+      switchRow.appendChild(swTxt);
+      var sw = el(doc, 'button', 'muse-switch');
+      sw.type = 'button';
+      sw.setAttribute('role', 'switch');
+      sw.setAttribute('aria-label', 'Modo Flow');
+      sw.setAttribute('aria-checked', mode.active ? 'true' : 'false');
+      if (mode.busy) sw.setAttribute('aria-busy', 'true');
+      sw.appendChild(el(doc, 'span', 'knob'));
+      sw.addEventListener('click', function (event) {
+        event.preventDefault();
+        toggleFlowMode();
+      });
+      switchRow.appendChild(sw);
+      pane.appendChild(switchRow);
+
+      pane.appendChild(el(doc, 'div', 'muse-switch-note',
+        'Con el switch encendido el agente escribe, ejecuta y usa IsyMCP sin preguntar. ' +
+        'Las credenciales (.ssh, .gnupg, .aws), el perfil de Muse y la papelera siguen negados. ' +
+        'Se apaga solo a las ' + Math.round(SWITCH_MINUTES / 60) + ' h o al tocar el switch.'));
+
+      pane.appendChild(el(doc, 'div', 'muse-menu-sep'));
+      pane.appendChild(el(doc, 'div', 'muse-menu-empty',
+        'Gmail, Drive y GitHub no están aquí: Meta los sirve desde su lado y no hay ruta para un conector propio. IsyMCP sí, porque va por este nodo.'));
       return pane;
+    }
+
+    // The submenu subtitle tells the truth at a glance: how many MCPs the hub
+    // answered with, or that it has not been probed / is down.
+    function connectorHint() {
+      var isy = connectors.isymcp || {};
+      if (isy.connected) {
+        var n = Number(isy.servers) || 0;
+        return n ? 'IsyMCP \u00b7 ' + n + (n === 1 ? ' MCP conectado' : ' MCPs conectados') : 'IsyMCP \u00b7 conectado';
+      }
+      return isy.error ? 'IsyMCP \u00b7 no conectado' : 'IsyMCP y el switch Modo Flow';
+    }
+
+    function connectorSummary(isy) {
+      if (isy.connected) {
+        var parts = [];
+        if (isy.servers) parts.push(isy.servers + (isy.servers === 1 ? ' MCP' : ' MCPs'));
+        if (isy.tools) parts.push(isy.tools + (isy.tools === 1 ? ' tool' : ' tools'));
+        return parts.length ? 'conectado · ' + parts.join(' · ') : 'conectado';
+      }
+      return isy.error ? 'no conectado' : 'sin comprobar';
+    }
+
+    // The switch state lives in the daemon (protected state dir), never in the
+    // page. Reading it from `status` keeps one source of truth; a failed read
+    // renders OFF rather than pretending.
+    function flowMode() {
+      var fl = status.flow || {};
+      return {
+        active: Boolean(fl.active),
+        mode: fl.mode || 'granted',
+        remainingMs: Number(fl.remainingMs) || 0,
+        busy: Boolean(state.flowBusy),
+      };
+    }
+
+    // One click = one broker round-trip. The pane re-renders from the daemon's
+    // answer, so the knob never lies about the real state: if the daemon says
+    // off, the switch goes back off.
+    function toggleFlowMode() {
+      if (state.flowBusy) return;
+      var next = !flowMode().active;
+      state.flowBusy = true;
+      renderPane('connectors');
+      var finish = function (out, failure) {
+        state.flowBusy = false;
+        if (failure) {
+          showChip('error', 'No pude cambiar Modo Flow: ' + failure);
+        } else if (out && out.flow) {
+          status.flow = out.flow;
+          showChip(out.flow.active ? 'done' : 'done', out.flow.active
+            ? 'Modo Flow encendido · todo se auto-acepta'
+            : 'Modo Flow apagado · vuelvo a pedir permiso');
+        }
+        if (state.pane === 'connectors') renderPane('connectors');
+      };
+      // The setter is looked up only after `broker` is known to exist; reading
+      // broker.flowOn on a null broker threw the first version of this code.
+      if (!broker || typeof broker !== 'object') { finish(null, 'el shell no expone el switch'); return; }
+      var setter = next ? broker.flowOn : broker.flowOff;
+      if (typeof setter !== 'function') { finish(null, 'el shell no expone el switch'); return; }
+      try {
+        var res = setter.apply(broker, next ? [SWITCH_MINUTES] : []);
+        if (res && typeof res.then === 'function') { res.then(function (o) { finish(o); }).catch(function (e) { finish(null, e && e.message); }); return; }
+        finish(res);
+      } catch (e) { finish(null, e && e.message); }
     }
 
     // ----- routines pane -----
@@ -1122,6 +1299,8 @@
         try { if (observer) observer.disconnect(); } catch (e) { /* noop */ }
       },
       status: function () {
+        var fl = status.flow || {};
+        var isy = connectors.isymcp || {};
         return {
           installed: true,
           attached: state.attached,
@@ -1132,6 +1311,16 @@
           pane: state.pane,
           menuButton: !!(attachBtn && attachBtn.isConnected),
           pageAttachHidden: !!(pageAttach && pageAttach.getAttribute('data-muse-flow-hidden') === '1'),
+          // The connector + the switch, exactly as the daemon reported them.
+          connectors: {
+            isymcp: { connected: Boolean(isy.connected), servers: isy.servers ?? null, tools: isy.tools ?? null, error: isy.error ?? null },
+          },
+          flowSwitch: {
+            active: Boolean(fl.active),
+            mode: fl.mode || 'granted',
+            remainingMs: Number(fl.remainingMs) || 0,
+            busy: Boolean(state.flowBusy),
+          },
         };
       },
       openMenu: openMenu,

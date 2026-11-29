@@ -447,8 +447,10 @@ test('menú: abre con la lista completa, "Rutinas Flow >" abre el subpanel y Esc
     assert.equal(items.length, 5);
     const titles = items.map((b) => b.querySelector('.ti').textContent);
     assert.deepEqual(titles, ['Añadir archivo adjunto', 'Añadir carpeta', 'Pegar desde el portapapeles', 'Conectores', 'Rutinas Flow']);
-    // Conectores deshabilitado de forma honesta; Rutinas Flow abre subpanel.
-    assert.equal(items[3].getAttribute('aria-disabled'), 'true');
+    // Conectores is a real entry now (IsyMCP + the Modo Flow switch live
+    // inside); Rutinas Flow opens its own subpanel.
+    assert.equal(items[3].getAttribute('aria-disabled'), null, 'Conectores must be clickable');
+    assert.ok(items[3].querySelector('.chev'), 'Conectores still opens a subpanel');
     items[4].click();
     let sub = doc.body.querySelector('.muse-menu.is-sub');
     assert.ok(sub, 'el subpanel de rutinas debe abrirse');

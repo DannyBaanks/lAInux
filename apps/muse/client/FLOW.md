@@ -20,7 +20,7 @@ el del clip, y **todo** vive dentro de su menú:
 | **Añadir archivo adjunto** | Abre el picker de archivos de GNOME (igual que el "＋" original). | Hace `click()` en el `<input type=file>` oculto de la página. |
 | **Añadir carpeta** | Elige una carpeta; **todos** sus archivos (con subcarpetas) se adjuntan. | `<input type=file webkitdirectory multiple>` propio → entrega los archivos al input de la página vía `DataTransfer`. |
 | **Pegar desde el portapapeles** | La imagen que copiaste se adjunta sin guardarla antes. | `navigator.clipboard.read()` → cualquier `image/*` va al input de la página. |
-| **Conectores ›** | Submenú honesto: *próximamente* (Gmail, Drive, GitHub). | Segundo panel; deshabilitado. |
+| **Conectores ›** | Submenú real: **IsyMCP** (estado del hub) y el switch **Modo Flow**. Gmail/Drive/GitHub se nombran como no disponibles. | Segundo panel; ver abajo. |
 | **Rutinas Flow ›** | Submenú con las rutinas de un toque + **Editar rutinas…** | Segundo panel; ver abajo. |
 
 - Cada `›` abre un **segundo panel al lado** del primero, con flecha `‹` para
@@ -67,6 +67,51 @@ fondo `#181819` compone un `#323232`.
 El texto principal da 12,82:1.
 
 Único color fuera de la escala de grises: el rojo de error `#ff6b6b`.
+
+## Conectores: IsyMCP y el switch Modo Flow
+
+`Configuración → Conectores` de Muse es un marketplace **del lado de Meta**
+(`platform.muse.ai`, submit-for-review): no hay ruta para un MCP propio. Lo que
+sí acepta Muse es cualquier comando que un nodo pareado declare en
+`client.register_capabilities` — verificado en vivo: 8 comandos aceptados,
+`rejected_ids: []`. Por eso IsyMCP entra como **comandos del nodo**, igual que
+el filesystem, y no como conector de la web app.
+
+| Pieza | Qué hace |
+|---|---|
+| `daemon/lib/isymcp.js` | Puente MCP stdio: un hijo `isymcp-hub-mcp`, JSON-RPC por líneas, handshake `initialize` → `tools/list` → `tools/call`, timeout y cierre limpio. Cero dependencias. |
+| `daemon/lib/commands.js` | Declara `isymcp.hub_discover`, `hub_describe`, `hub_execute`, `agentspipeline` con el mismo `schema()` que `files.read`. |
+| `daemon/lib/security.js` | `connector.isymcp`: efecto `process`, pide aprobación por defecto, **sin** target de ruta (nombra un server/tool del hub, no un archivo). |
+| panel `Conectores` | Fila de IsyMCP con punto de estado real y el switch. |
+
+### Modo Flow (el switch)
+
+El switch escribe **solo** por el daemon: `muse-flow:on` / `muse-flow:off` en
+`main.js` → `FlowMode.enable(n, 'desktop', 'all', 'total')`. La página nunca
+toca `flow.json`; solo pide y luego **pinta la respuesta del daemon**, así que
+el knob no puede mentir. Si el broker falla, el switch se queda en OFF y el
+chip dice el error.
+
+Dos modos, y la diferencia es toda la seguridad:
+
+| Modo | Qué auto-acepta |
+|---|---|
+| `granted` (el de antes) | `files.write`/`files.mkdir`, y `shell.exec` solo con scope `all`, **solo** donde ya hay grant. Nunca amplía un grant. |
+| `total` (el switch) | `files.write`, `shell.exec` y `connector.isymcp` **aunque no haya grant**, dentro de `$HOME`. |
+
+Lo que `total` **no** hace: no toca lo que ISySentinel niega por su cuenta.
+`.ssh`, `.gnupg`, `.aws`, `.password-store`, el perfil de Muse, la papelera y
+el directorio de autoridad siguen negados — el gate consulta al sentinel
+*antes* de preguntar, así que Flow ni siquiera llega a verlos. Tampoco amplía
+el workspace: todo tiene que resolver dentro de `$HOME`.
+
+Cada acción cubierta sigue dejando recibos `EXECUTE`/`RETURN` con
+`approval: "flow"` y sigue entrando al undo log, así que una escritura o un
+comando auto-aceptado se puede revertir.
+
+El switch se apaga solo: ventana por defecto de **2 h** (`SWITCH_MINUTES`),
+tope duro de 8 h, y `muse-node flow off` lo apaga desde la terminal. Un
+archivo malformado significa *off*.
 
 ## Rutinas: datos, no código
 

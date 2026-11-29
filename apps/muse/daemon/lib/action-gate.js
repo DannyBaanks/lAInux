@@ -34,6 +34,15 @@ const CONSENT_REASONS = new Set([
 ]);
 
 const FLOW_REASON = 'fresh request-bound approval is required';
+// In "total" mode Flow also answers the two reasons that mean "there is no
+// grant here at all". It still runs AFTER the sentinel precheck below, so
+// credential paths, the authority state dir and anything outside $HOME are
+// denied before Flow is ever consulted.
+const TOTAL_FLOW_REASONS = new Set([
+  'fresh request-bound approval is required',
+  'no explicit workspace grant',
+  'filesystem target is outside granted paths',
+]);
 
 // approve() may answer a boolean (single channel) or the Approval Broker's
 // { approved, channel, scope }. scope 'turn' means the operator tapped
@@ -67,6 +76,17 @@ class ActionGate {
 
   flowCovers(request) {
     try { return Boolean(this.flow?.covers(request.actionId)); } catch { return false; }
+  }
+
+  // Flow in "total" mode answers consent even with no grant. "granted" mode
+  // keeps the old contract: only the already-granted case.
+  flowIsTotal() {
+    try { return this.flow?.status?.().mode === 'total'; } catch { return false; }
+  }
+
+  flowAnswers(decision, request) {
+    if (!this.flowCovers(request)) return false;
+    return this.flowIsTotal() ? TOTAL_FLOW_REASONS.has(decision.reason) : decision.reason === FLOW_REASON;
   }
 
   // True when an ACTIVE turn covers this exact request (granted folder,
@@ -114,6 +134,12 @@ class ActionGate {
         let answer = { approved: false, channel: null, scope: 'once' };
         if (decision.reason === FLOW_REASON && this.flowCovers(request)) {
           // Flow answers only "granted here, but ask first"; never a missing grant.
+          answer = { approved: true, channel: 'flow', scope: 'once' };
+        } else if (this.flowAnswers(decision, request)) {
+          // Flow in total mode: the operator flipped the switch and wants the
+          // agent to move without dialogs. The sentinel already vetted this
+          // request (credential paths and the boundary are denied above), so
+          // this supplies consent, not new reach.
           answer = { approved: true, channel: 'flow', scope: 'once' };
         } else if (decision.reason === FLOW_REASON && this.turnCovers(request)) {
           // Active turn: the operator already said yes for this burst.

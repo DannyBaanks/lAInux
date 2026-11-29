@@ -27,6 +27,13 @@ const ACTIONS = Object.freeze({
   'workspace.files.search': { effect: 'read', approvalRequired: false, pathTarget: true },
   'workspace.files.write': { effect: 'write', approvalRequired: true, pathTarget: true },
   'workspace.command.run': { effect: 'process', approvalRequired: true, pathTarget: true },
+  // IsyMCP connector: one pipe to the machine's MCP hub, which reaches other
+  // MCPs (playwright, iphone, isyco-gateway, craft-anything…). It is a process
+  // effect and it asks by default; only Flow mode may cover it.
+  // pathTarget: false — the request names a hub server/tool, not a file, so
+  // the boundary and sensitive-path checks have nothing to canonicalise here.
+  // Reach is bounded by the hub itself and by the approval in front of it.
+  'connector.isymcp': { effect: 'process', approvalRequired: true, pathTarget: false },
 });
 
 // Credential stores and our own authority state. Never readable or writable

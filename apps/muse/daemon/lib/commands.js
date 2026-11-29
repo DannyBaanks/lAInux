@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const { ActionRequest, canonicalJson, sha256 } = require('./security');
 const { WorkspaceAuthority, WorkspaceAuthorityError, ActionApprovalStore } = require('./workspace-authority');
 const { ActionGate } = require('./action-gate');
+const isymcp = require('./isymcp');
 
 // Registered execution owner per action (checked by the ExecutionOwner
 // Check): a request built for one owner cannot run through another.
@@ -18,6 +19,7 @@ const OWNERS = Object.freeze({
   'workspace.files.search': 'muse-node.files',
   'workspace.files.write': 'muse-node.files',
   'workspace.command.run': 'muse-node.shell',
+  'connector.isymcp': 'muse-node.isymcp',
 });
 
 const IMAGE_TYPES = new Map([
@@ -26,6 +28,11 @@ const IMAGE_TYPES = new Map([
 ]);
 const PROTECTED_PARTS = new Set(['.ssh', '.gnupg', '.aws', '.password-store']);
 const LIST_PARAMS = new Set(['path', 'sort', 'limit', 'offset']);
+// IsyMCP parameter allowlists: an unknown key is rejected before the hub ever
+// sees it, so a typo cannot silently drop an argument.
+const ISYMCP_DISCOVER_PARAMS = new Set(['server', 'query', 'limit', 'detail']);
+const ISYMCP_TOOL_PARAMS = new Set(['server', 'tool']);
+const ISYMCP_EXECUTE_PARAMS = new Set(['server', 'tool', 'arguments']);
 
 function schema(description, { required = {}, optional = {}, permissions = [], datatype = 'application/json', timeoutMs = 10000 } = {}) {
   return {
@@ -278,6 +285,18 @@ function which(params) {
   return { ok: false, error_code: 'not_found', message: `${name} was not found on PATH` };
 }
 
+// One IsyMCP call, with the hub's own error codes passed through unchanged so
+// the agent can tell "no such tool" from "timed out" without guessing.
+async function isymcpCall(hub, commandId, parameters) {
+  try {
+    const { tool, args } = isymcp.buildCall(commandId, parameters ?? {});
+    const result = await hub.call(tool, args);
+    return { ok: true, tool, result };
+  } catch (error) {
+    return { ok: false, error_code: error.code ?? 'isymcp_error', message: error.message };
+  }
+}
+
 // Every shell.exec runs as the leader of its own process group so a timeout,
 // a cancel or daemon shutdown signals the whole tree (bash and whatever it
 // started: sha256sum, cp, du...), not just bash. Killing only bash left
@@ -357,7 +376,12 @@ function shellExec(params, { graceMs = KILL_GRACE_MS } = {}) {
 function createCommandRegistry({
   approve = async () => false, authority = new WorkspaceAuthority(), approvals = new ActionApprovalStore(),
   receipts = null, flow = null, onFlow = null, turn = null, onTurn = null, undoLog = null, logger = console,
+  hub = null,
 } = {}) {
+  // IsyMCP: one lazily-started pipe to the machine's MCP hub. Built here so a
+  // caller (the tests, or a shell without the binary) can inject its own
+  // client; the child only starts on the first actual call.
+  const isymcpHub = hub ?? new isymcp.HubClient({ logger });
   const definitions = {
     ping: schema('Connection liveness check'),
     'system.which': schema("Find a command-line tool's full path on this Linux computer's PATH; runs nothing.", {
@@ -408,6 +432,45 @@ function createCommandRegistry({
         timeout_ms: integer('Timeout in milliseconds, default 30000, max 120000.'),
       }, permissions: ['shell'], timeoutMs: 240000,
     }),
+    // IsyMCP connector. Same schema() shape as everything above so the gateway
+    // declares them identically; the descriptions are the contract Muse reads
+    // when it decides which node command to call.
+    'isymcp.hub_discover': schema(
+      'IsyMCP hub: list the MCP servers connected to this Linux computer (name, state, tool count). With server returns that MCP catalog; with query searches tools by name or description.',
+      {
+        optional: {
+          server: string('Name of one hub MCP to see its catalog.'),
+          query: string('Words to search in tool names and descriptions.'),
+          limit: integer('Max tools returned, 1...500.'),
+          detail: string('summary (default) or status (adds pids and errors).'),
+        },
+        permissions: ['isymcp'],
+      },
+    ),
+    'isymcp.hub_describe': schema(
+      'IsyMCP hub: full definition (description, inputSchema, outputSchema) of one tool of one hub MCP. Call this before hub_execute.',
+      {
+        required: { server: string('Hub MCP name.'), tool: string('Tool name inside that MCP.') },
+        permissions: ['isymcp'],
+      },
+    ),
+    'isymcp.hub_execute': schema(
+      "IsyMCP hub: run one tool of one hub MCP with arguments and return its result unmodified. Permissions and isolation are the hub's.",
+      {
+        required: { server: string('Hub MCP name.'), tool: string('Tool name inside that MCP.') },
+        optional: { arguments: { type: 'object', description: 'Arguments object matching the schema hub_describe returned.' } },
+        permissions: ['isymcp'],
+        timeoutMs: 120000,
+      },
+    ),
+    'isymcp.agentspipeline': schema(
+      "IsyMCP hub: multi-agent orchestration in isolated worktrees (discover, plan, receipt, batonpass, steer, status, resume, verify, integration_receipt). The hub's safety invariants apply.",
+      {
+        required: { action: string('discover | plan | receipt | batonpass | steer | status | resume | verify | integration_receipt') },
+        permissions: ['isymcp'],
+        timeoutMs: 120000,
+      },
+    ),
   };
   const home = os.homedir();
   const gate = new ActionGate({ authority, approve, approvals, receipts, owners: OWNERS, home, flow, onFlow, turn, onTurn, logger });
@@ -477,6 +540,43 @@ function createCommandRegistry({
       },
       run: async (request) => shellExec({ command: request.parameters.command, cwd: request.target, timeout_ms: request.parameters.timeout_ms }),
     },
+    // IsyMCP connector. The target is the hub (not a path), but the request
+    // still carries the workspace root and the operator's home so the gate and
+    // ISySentinel evaluate it exactly like any other effecting action.
+    'isymcp.hub_discover': {
+      build: (params) => {
+        assertParams(params, ISYMCP_DISCOVER_PARAMS);
+        return {
+          actionId: 'connector.isymcp', target: 'isymcp:hub',
+          parameters: pick(params, ['server', 'query', 'limit', 'detail']),
+        };
+      },
+      run: async (request) => isymcpCall(isymcpHub, 'isymcp.hub_discover', request.parameters),
+    },
+    'isymcp.hub_describe': {
+      build: (params) => {
+        assertParams(params, ISYMCP_TOOL_PARAMS);
+        const call = isymcp.buildCall('isymcp.hub_describe', params);
+        return { actionId: 'connector.isymcp', target: `isymcp:${call.args.server}`, parameters: call.args };
+      },
+      run: async (request) => isymcpCall(isymcpHub, 'isymcp.hub_describe', request.parameters),
+    },
+    'isymcp.hub_execute': {
+      build: (params) => {
+        assertParams(params, ISYMCP_EXECUTE_PARAMS);
+        const call = isymcp.buildCall('isymcp.hub_execute', params);
+        return { actionId: 'connector.isymcp', target: `isymcp:${call.args.server}`, parameters: call.args };
+      },
+      run: async (request) => isymcpCall(isymcpHub, 'isymcp.hub_execute', request.parameters),
+    },
+    'isymcp.agentspipeline': {
+      build: (params) => {
+        if (typeof params.action !== 'string' || !params.action) throw Object.assign(new Error('action is required'), { code: 'invalid_argument' });
+        const call = isymcp.buildCall('isymcp.agentspipeline', params);
+        return { actionId: 'connector.isymcp', target: `isymcp:agentspipeline/${call.args.action}`, parameters: call.args };
+      },
+      run: async (request) => isymcpCall(isymcpHub, 'isymcp.agentspipeline', request.parameters),
+    },
   };
   return {
     definitions,
@@ -509,4 +609,4 @@ function createCommandRegistry({
   };
 }
 
-module.exports = { createCommandRegistry, expandPath, listFiles, searchFiles, readFile, which, shellExec, killAllProcessGroups, activeGroups, minimalEnv, fingerprint, OWNERS };
+module.exports = { createCommandRegistry, expandPath, listFiles, searchFiles, readFile, which, shellExec, isymcpCall, killAllProcessGroups, activeGroups, minimalEnv, fingerprint, OWNERS };

@@ -17,8 +17,9 @@ const {
   standardSession,
 } = require('../daemon/lib/credentials');
 const { TurnApproval } = require('../daemon/lib/turn-approval');
-const { FlowMode } = require('../daemon/lib/flow');
+const { FlowMode, SWITCH_MINUTES } = require('../daemon/lib/flow');
 const { defaultStateDirectory } = require('../daemon/lib/workspace-authority');
+const { HubClient } = require('../daemon/lib/isymcp');
 const { FlowStore } = require('./flow-store');
 
 const PROFILE = process.env.MUSE_PROFILE || path.join(
@@ -40,8 +41,9 @@ function readJsonSafe(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-// Read-only: the picker shows whether a turn/flow is active; it never
-// writes these files (only the operator can switch them on).
+// Read-only: the picker shows whether a turn/flow is active.
+// Flow is no longer read-only: the switch in the Conectores pane flips it
+// through ipcMain below, which is the operator's own click in this window.
 function flowStatus() {
   const stateDir = defaultStateDirectory();
   let turn = { active: false };
@@ -49,6 +51,72 @@ function flowStatus() {
   try { turn = new TurnApproval({ file: path.join(stateDir, 'turn.json') }).status(); } catch { /* off */ }
   try { flow = new FlowMode({ file: path.join(stateDir, 'flow.json') }).status(); } catch { /* off */ }
   return { turn, flow };
+}
+
+// The Flow switch writes only through FlowMode, which enforces the cap, the
+// operator allowlist (set_by must be a known operator) and the file's 0600
+// mode inside the protected authority directory.
+function flowControl() {
+  return new FlowMode({ file: path.join(defaultStateDirectory(), 'flow.json') });
+}
+
+function switchFlowOn(minutes) {
+  try {
+    const wanted = Number(minutes);
+    const value = Number.isFinite(wanted) && wanted > 0 ? Math.min(Math.round(wanted), SWITCH_MINUTES) : SWITCH_MINUTES;
+    // mode "total": the switch Danny asked for — write, shell and IsyMCP stop
+    // asking. Credential paths and the boundary are still denied upstream.
+    const flow = flowControl().enable(value, 'desktop', 'all', 'total');
+    console.log(`[muse-flow] Modo Flow ON (total) hasta ${flow.until}`);
+    return { ok: true, flow };
+  } catch (error) {
+    console.error('[muse-flow] no se pudo encender Modo Flow:', error.message);
+    return { ok: false, error: error.message, flow: flowStatus().flow };
+  }
+}
+
+function switchFlowOff() {
+  try {
+    const flow = flowControl().disable();
+    console.log('[muse-flow] Modo Flow OFF');
+    return { ok: true, flow };
+  } catch (error) {
+    console.error('[muse-flow] no se pudo apagar Modo Flow:', error.message);
+    return { ok: false, error: error.message, flow: flowStatus().flow };
+  }
+}
+
+// IsyMCP health for the Conectores pane: one cheap hub_discover, cached for a
+// few seconds so opening the menu repeatedly does not spawn work each time.
+// A failure is reported as a failure — the pane shows "no conectado", not a
+// green dot that lies.
+const ISYMCP_CACHE_MS = 15000;
+let isymcpCache = { at: 0, value: null };
+let isymcpHub = null;
+
+async function isymcpStatus({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && isymcpCache.value && now - isymcpCache.at < ISYMCP_CACHE_MS) return isymcpCache.value;
+  if (!isymcpHub) isymcpHub = new HubClient({ logger: console, timeoutMs: 20000 });
+  try {
+    const result = await isymcpHub.call('hub_discover', {});
+    const text = Array.isArray(result?.content) ? result.content.map((c) => c && c.text).filter(Boolean).join('\n') : '';
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { /* not JSON: counts stay null */ }
+    const servers = Array.isArray(parsed?.servers) ? parsed.servers : [];
+    const value = {
+      connected: true,
+      servers: servers.length || null,
+      tools: servers.reduce((sum, item) => sum + (Number(item?.tools) || 0), 0) || null,
+      error: null,
+    };
+    isymcpCache = { at: now, value };
+    return value;
+  } catch (error) {
+    const value = { connected: false, servers: null, tools: null, error: error.message };
+    isymcpCache = { at: now, value };
+    return value;
+  }
 }
 
 const flowStore = () => new FlowStore({ profileDir: PROFILE, templateFile: FLOW_DEFAULTS });
@@ -67,10 +135,26 @@ function flowConfig() {
   };
 }
 
+// flowConfig + the IsyMCP health the Conectores pane renders. Kept separate
+// because it is async and must never delay the injection: the pane shows
+// "sin comprobar" and fills in on the next navigation.
+async function flowConfigWithConnectors() {
+  const base = flowConfig();
+  let isymcpInfo = { connected: false, error: null };
+  try { isymcpInfo = await isymcpStatus(); } catch (error) { isymcpInfo = { connected: false, error: error.message }; }
+  return { ...base, connectors: { isymcp: isymcpInfo } };
+}
+
 // The page reads/writes routines through the preload bridge; the handlers
 // live here (main process), validated and atomic via FlowStore.
 ipcMain.handle('muse-flow:list', () => flowStore().load());
 ipcMain.handle('muse-flow:save', (_event, routines) => flowStore().save(routines));
+// The Flow switch. Only this shell can call it, and it records the operator as
+// "desktop"; the daemon re-reads the state file on every evaluation.
+ipcMain.handle('muse-flow:on', (_event, minutes) => switchFlowOn(minutes));
+ipcMain.handle('muse-flow:off', () => switchFlowOff());
+ipcMain.handle('muse-flow:status', () => flowStatus());
+ipcMain.handle('muse-flow:isymcp', (_event, force) => isymcpStatus({ force: Boolean(force) }));
 
 async function installFlow(win) {
   if (!win || win.isDestroyed()) return;
@@ -79,7 +163,12 @@ async function installFlow(win) {
     console.error('[muse-flow] no se pudo leer flow-inject.js:', error.message);
     return;
   }
-  const config = flowConfig();
+  // The connector probe can take a second on a cold hub; the injection must
+  // not wait for it forever, so a slow hub degrades to "sin comprobar".
+  const config = await Promise.race([
+    flowConfigWithConnectors(),
+    new Promise((resolve) => { const t = setTimeout(() => resolve(flowConfig()), 2500); t.unref?.(); }),
+  ]);
   const script = `window.__MUSE_FLOW_CONFIG__ = ${JSON.stringify(config)};\n${code}\n;window.__museFlow ? window.__museFlow.status() : { installed: false };`;
   try {
     const status = await win.webContents.executeJavaScript(script, true);
