@@ -124,6 +124,31 @@ audit-natives.py    -> all required linux-x64 native packages present
 Remaining known gap: `@deepseek-ai/libreoffice-kit` declares no Linux sibling at
 all (Office conversion must fall back to WASM).
 
+## Fourth step: install, launcher and the dock icon
+
+The port runs from an ad-hoc staging tree, so GNOME showed its default gear icon:
+the packaged window's `WM_CLASS` is **`deepseek-ai-dsh-desktop`** (verified with
+`xprop`), and with no `.desktop` claiming that class the shell has nothing to bind.
+
+`transmute.sh deepseek install [staging]` now deploys:
+
+```
+~/.local/share/deepseek-harness/          payload (1.8 GB)
+~/.local/bin/deepseek-harness             launcher (--no-sandbox)
+~/.local/share/applications/deepseek-harness.desktop
+    StartupWMClass=deepseek-ai-dsh-desktop
+~/.local/share/icons/hicolor/<9 sizes>/apps/deepseek-harness.png
+~/.local/share/icons/hicolor/1024x1024/apps/deepseek-ai-dsh-desktop.png
+```
+
+The payload ships one 1024×1024 `resources/icon.png`; the recipe derives the nine
+sizes GNOME asks for (`convert`) and also installs a copy named after the window
+class, which is the other half of how the shell resolves a running window.
+
+Result: the dock shows the DeepSeek whale instead of the generic gear, and the
+entry appears in the app grid. `desktop-file-validate` is clean (one main
+category: `Development;Utility;` — a second main category only earns a hint).
+
 ## Still open
 
 | Gap | Effect | Note |
