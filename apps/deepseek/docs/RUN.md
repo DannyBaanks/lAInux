@@ -90,6 +90,40 @@ Two instances fight over the Electron singleton. The first attempt (the unpackag
 `SingletonLock`; the renamed binary then exited instantly with an empty stdout.
 Check `…/dsh-desktop/SingletonLock` (it carries `host-pid`) before blaming the port.
 
+## Third fix: the native audit (first turn failed)
+
+The first real turn failed with:
+
+```
+Este turno falló  Cannot find module '@deepseek-ai/node-addon-system-linux-x64/package.json'
+Require stack:
+- …/dsh/node_modules/@deepseek-ai/node-addon-system/lib/flock.js
+```
+
+That package was not in the `app.asar.unpacked` scan — it lives in the asar tree,
+and `flock.js` only loads it **at first use**, so the app boots and the UI works
+until something takes a file lock.
+
+`audit-natives.py` now sweeps the whole staged tree, reads every
+`node_modules/**/package.json`, and reports the platform-suffixed
+`optionalDependencies` whose target sibling is absent. Two were missing:
+
+| Package | Needed sibling | Version |
+|---|---|---|
+| `@deepseek-ai/node-addon-system` 0.1.2 | `@deepseek-ai/node-addon-system-linux-x64` | 0.1.2 |
+| `sharp` 0.35.5 | `@img/sharp-libvips-linux-x64` | **1.3.4** (libvips has its own version line, not sharp's 0.35.5) |
+
+Verified after installing them, with the bundled Linux node:
+
+```
+flock.js            -> import OK, exports: tryLockExclusive
+sharp               -> OK, vips 8.18.7, sharp 0.35.5
+audit-natives.py    -> all required linux-x64 native packages present
+```
+
+Remaining known gap: `@deepseek-ai/libreoffice-kit` declares no Linux sibling at
+all (Office conversion must fall back to WASM).
+
 ## Still open
 
 | Gap | Effect | Note |
