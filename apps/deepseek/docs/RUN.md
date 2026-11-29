@@ -62,6 +62,27 @@ Reproduced by hand in `~/.cache/lainux/deepseek/staging`; `install` will codify 
 XDG_CONFIG_HOME=… XDG_CACHE_HOME=… XDG_DATA_HOME=… ./deepseek-harness --no-sandbox
 ```
 
+## Second run: authenticated UI
+
+Relaunched from the same staging: the app came up **already logged in** (account
+"Danny Banks") with the real workspace UI — `Nueva sesión`, `Complementos`,
+`Tareas de automatización`, `Espacios de trabajo`, bonus-credit notice — not just
+the welcome screen. So login, the local host and the renderer all work end to end.
+
+**Profile location correction:** the Electron profile honours
+`XDG_CONFIG_HOME` (`@deepseek-ai/dsh-desktop`), but the dsh runtime keeps its own
+home at **`~/.dsh`** (hardcoded, not XDG):
+
+```
+~/.dsh/profiles/desktop/{cordis.yml, cordis.patch.yml, package.json, pnpm-workspace.yaml}
+~/.dsh/storages/workspace.json
+~/.dsh/.credentials.yaml        # session/auth lives here
+~/.dsh/.anonymous-user-id
+```
+
+That is the directory a real `install` must treat as user data: preserve it,
+never ship it, and never wipe it on uninstall.
+
 ## Trap found
 
 Two instances fight over the Electron singleton. The first attempt (the unpackaged
