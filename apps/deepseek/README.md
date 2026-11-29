@@ -15,20 +15,26 @@ vendor icon. Reproduced steps, patches, traps and the remaining gaps:
 
 ## Recipe
 
+One command, like every other app in the corpus:
+
 ```bash
-./transmute.sh deepseek verify  [installer.exe]   # hash + which known build
-./transmute.sh deepseek inspect [installer.exe]   # extract (wine, isolated) + payload map
-./transmute.sh deepseek install [staging-dir]      # payload + icon + launcher + .desktop
+./transmute.sh deepseek install              # fetch → extract → patch → verify → install
+./transmute.sh deepseek install ~/Descargas/deepseek-harness-0.2.2-rc.5-win-x64.exe
+./transmute.sh deepseek build                # same pipeline, stop at the built payload
+./transmute.sh deepseek verify  [installer]  # hash / which known build, no extraction
+./transmute.sh deepseek inspect [installer]  # extract + payload map, no changes
 ```
 
-`verify` and `inspect` are self-contained. `install` deploys an already-staged
-Linux tree (default `~/.cache/lainux/deepseek/staging`); assembling that staging
-tree is still a documented manual sequence, not a single command — see
-[`docs/RUN.md`](docs/RUN.md) for the eight steps and the two patches. Automating
-it (wine extract → Electron/node download → native swaps → patch → install) is the
-next piece of work.
+`install` builds only when it has nothing usable to deploy, so re-running it is
+cheap. What the pipeline does, in order: find the installer (yours, or fetch it),
+verify the payload against `DSH_ASAR_SHA256`, unzip pinned Linux Electron and
+node, extract the NSIS payload with Wine in an isolated prefix, unpack `app.asar`
+into a directory, swap the seven native packages at exact versions, patch
+`lib/main.js` (fail closed if upstream moved), run `audit-natives.py`, then
+deploy. Measured end to end on this machine: **5 min 54 s** from installer to a
+verified, patched, audited build.
 
-What `install` produces:
+What it deploys:
 
 ```
 ~/.local/share/deepseek-harness/                     payload
@@ -37,6 +43,8 @@ What `install` produces:
 ~/.local/share/icons/hicolor/<9 sizes>/apps/deepseek-harness.png
 ~/.dsh/                                              user data, never touched
 ```
+
+Build cache: `~/.cache/lainux/deepseek/` (installer, Electron, node, staging).
 
 ## Provenance rules
 

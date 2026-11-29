@@ -26,16 +26,16 @@ if [[ "$pin" =~ ^[0-9a-f]{64}$ ]]; then ok "payload pin is a SHA-256 ($pin)"; el
 
 # 3. install refuses to deploy anything without a staging tree.
 out=$("$ROOT/transmute.sh" deepseek install "$T/nowhere" 2>&1); rc=$?
-if (( rc != 0 )) && grep -q 'staging not found' <<<"$out" && [[ ! -e "$HOME/.local/share/deepseek-harness" ]]; then
-    ok "missing staging fails closed"
-else bad "missing staging (rc=$rc): $out"; fi
+if (( rc != 0 )) && grep -q 'path does not exist' <<<"$out" && [[ ! -e "$HOME/.local/share/deepseek-harness" ]]; then
+    ok "a path that does not exist fails closed"
+else bad "missing path (rc=$rc): $out"; fi
 
 # 4. install refuses a staging tree that is not a runnable app.
 mkdir -p "$T/fake-staging/resources"
 : > "$T/fake-staging/deepseek-harness"; chmod +x "$T/fake-staging/deepseek-harness"
 out=$("$ROOT/transmute.sh" deepseek install "$T/fake-staging" 2>&1); rc=$?
-if (( rc != 0 )) && grep -q 'app dir missing' <<<"$out"; then
-    ok "staging without app.asar/app dir fails closed"
+if (( rc != 0 )) && grep -q 'not a usable build' <<<"$out"; then
+    ok "a directory without a usable build fails closed"
 else bad "incomplete staging (rc=$rc): $out"; fi
 
 # 5. A real-enough staging deploys launcher + desktop entry bound to the window class.

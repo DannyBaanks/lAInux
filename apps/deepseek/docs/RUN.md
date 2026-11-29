@@ -3,6 +3,12 @@
 Result: **the shell boots and the app window renders on Linux x64.**
 No upstream binary is tracked; this is a local staging build from the user's own installer.
 
+> **This is the first-run record, kept as evidence.** The sequence below is now
+> automated: `./transmute.sh deepseek install` runs all of it (fetch → extract →
+> patch → verify → deploy) in one command, measured at 5 min 54 s. The manual
+> steps stay here because they are how the port was found, and because a future
+> upstream payload will have to be re-mapped the same way.
+
 ## Observed
 
 ```
