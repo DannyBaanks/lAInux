@@ -135,17 +135,23 @@ function startFlowGuardian() {
     try {
       const flow = flowControl();
       const state = flow.status();
-      if (!state.active) return;
-      // status() already reports inactive for an expired or malformed file, so
-      // reaching here means the window is genuinely still open. Nothing to do:
-      // the guardian exists for the case where the window is gone but the file
-      // survived (clock jump, hand-edited file, another writer).
-      const until = Date.parse(state.until);
-      if (Number.isFinite(until) && until - Date.now() > 0) return;
+      // The naive guard would be `if (!state.active) return`, and that is
+      // wrong: an EXPIRED file already reports active:false, because status()
+      // evaluates the expiry on read. So "not active" is exactly the case this
+      // guardian exists for — the window is gone but the file survived (clock
+      // jump, hand-edited, another writer). Bailing on !active made the
+      // guardian do nothing at all; caught in a live test.
+      //
+      // What it must not touch is a file that still carries future consent:
+      // that is a live window, and reading it here would race the gate.
+      const raw = flow.readRaw ? flow.readRaw() : null;
+      if (!raw) return; // no file at all: nothing to clean up
+      const until = Date.parse(raw.until);
+      if (Number.isFinite(until) && until - Date.now() > 0) return; // still live
       flow.disable();
       flowStoppedBy = { reason: 'expired', at: new Date().toISOString() };
       try { flowPreference().remember(false, { minutes: SWITCH_MINUTES, mode: 'total' }); } catch { /* best effort */ }
-      console.log('[muse-flow] guardián: Modo Flow apagado (expiró)');
+      console.log('[muse-flow] guardián: Modo Flow apagado (la ventana venció)');
     } catch (error) {
       // A guardian failure must never take the shell down.
       console.error('[muse-flow] guardián:', error.message);

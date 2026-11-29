@@ -47,6 +47,23 @@ class FlowMode {
     this.now = now;
   }
 
+  // Raw contents of the state file, or null when there is no usable file at
+  // all. status() folds "absent" and "expired" into the same { active: false },
+  // which is right for callers deciding whether to ask the operator — but the
+  // guardian has to tell them apart: "no file" is nothing to clean up, while
+  // "expired file" is precisely what it exists to clear.
+  readRaw() {
+    try {
+      const info = fs.lstatSync(this.file);
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) return null;
+      if (typeof process.getuid === 'function' && info.uid !== process.getuid()) return null;
+      const value = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      return value && typeof value === 'object' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
   status() {
     let value;
     try {
