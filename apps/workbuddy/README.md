@@ -98,6 +98,21 @@ not exactly 32 bytes (`AT_REST_KEY_LENGTH_INVALID`); the asymmetric half needs a
 `userKey` plus a build-shipped `developerPublicKey` (RSA-3072 SPKI DER, error code
 `DEVELOPER_PUBLIC_KEY_INVALID`).
 
+## Tried, and did not help (negative results kept)
+
+| Attempt | Result |
+|---|---|
+| Sign in with a real account | Account, plan and credits load. `.master.key` (32 B) appears in `~/.workbuddy-ai/connectors/<uid>/` at that moment. `runtimeStatus` stays `unavailable` / `invalid-key`. |
+| `CODEBUDDY_CREDENTIALS_IN_MEMORY=1` | No change: `policy:"fields"`, `symmetricAvailable:false`, `asymmetricMaterialAvailable:false`, `invalid-key`. Delivery is acknowledged (`delivery-acknowledged`, 494 ms) and the sidecar is killed anyway. |
+| Seed the installer's keyblob | The NSIS installer run under Wine **did** create `<wine>/drive_c/users/<user>/.workbuddy-ai/keyblob` (336 B, valid v1 JSON with a `static-v1` slot). Copying it to `~/.workbuddy-ai/keyblob` changed nothing; removed again. |
+
+From the harness source, `invalid-key` is produced when the at-rest bootstrap cannot be
+decoded: `decodeAtRestEncryptionBootstrap` / `normalizeAtRestDeveloperPublicKey`
+(RSA-3072 SPKI DER), or by `configureCredentialProtection` when the symmetric key
+is absent and the caller classified it invalid. There is **no** keyblob in the real
+`~/.workbuddy-ai`, so the failure is upstream of the file — either the build-shipped
+`developerPublicKey` or the protector key with no Linux backend.
+
 ## Open
 
 | Gap | Evidence | Next step |
