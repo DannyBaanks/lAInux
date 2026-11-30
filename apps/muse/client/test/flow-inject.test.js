@@ -325,6 +325,39 @@ test('formatRemaining y undoRequestText', () => {
 });
 
 // ---------- DOM helpers ----------
+test('findSendButton: un "+" sin type (submit por defecto) no gana a "Enviar"', () => {
+  const row = makeEl('div');
+  // <button> without a type attribute: the DOM property says "submit".
+  const plus = makeEl('button', { 'aria-label': 'Adjuntar archivo' });
+  plus.type = 'submit';
+  const pill = makeEl('button', { class: 'muse-attach-btn', 'aria-label': 'Añadir al mensaje' });
+  const mic = makeEl('button', { 'aria-label': 'Micrófono' });
+  mic.type = 'submit';
+  const send = makeEl('button', { 'aria-label': 'Enviar' });
+  send.type = 'submit';
+  [plus, pill, mic, send].forEach((b) => row.appendChild(b));
+  assert.equal(flow.findSendButton(row), send);
+
+  // No label anywhere: an explicit type="submit" attribute is next...
+  const row2 = makeEl('div');
+  const a = makeEl('button', { 'aria-label': 'Adjuntar archivo' });
+  a.type = 'submit';
+  const go = makeEl('button', { type: 'submit' });
+  go.type = 'submit';
+  const b = makeEl('button');
+  b.type = 'submit';
+  [a, go, b].forEach((x) => row2.appendChild(x));
+  assert.equal(flow.findSendButton(row2), go);
+
+  // ...and the last resort is the last button that is not ours or hidden by us.
+  const row3 = makeEl('div');
+  const icon = makeEl('button');
+  const hidden = makeEl('button', { 'data-muse-flow-hidden': '1' });
+  const ours = makeEl('button', { class: 'muse-attach-btn' });
+  [icon, hidden, ours].forEach((x) => row3.appendChild(x));
+  assert.equal(flow.findSendButton(row3), icon);
+});
+
 test('findComposer / mic / send / stop sobre el DOM falso', () => {
   const { doc, textarea, mic, send } = makeComposerDoc();
   assert.equal(flow.findComposer(doc), textarea);

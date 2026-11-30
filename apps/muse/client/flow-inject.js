@@ -165,14 +165,36 @@
     return null;
   }
 
+  function isFlowOwnedButton(b) {
+    var cls = (b && b.className) || '';
+    return isFlowOwned(b) || (typeof cls === 'string' && cls.indexOf('muse-attach-btn') !== -1);
+  }
+
+  function isHiddenByFlow(b) {
+    return !!(b && b.getAttribute && b.getAttribute('data-muse-flow-hidden') === '1');
+  }
+
   function findSendButton(row) {
     if (!row) return null;
     var buttons = row.querySelectorAll('button');
+    // An explicit "Enviar"/"Send" label wins over everything. Only then fall
+    // back to type=submit: a <button> without a type attribute reports
+    // "submit" by default, so the page's own "+" (hidden by us) or any other
+    // untyped button earlier in the row would otherwise be clicked instead of
+    // send — a routine would write its prompt and open the file picker.
+    // Seen live in a mock composer whose "+" had no type.
     for (var i = 0; i < buttons.length; i++) {
       if (/enviar|send|submit/.test(buttonLabel(buttons[i]))) return buttons[i];
-      if (buttons[i].type === 'submit') return buttons[i];
     }
-    return buttons.length ? buttons[buttons.length - 1] : null;
+    for (var j = 0; j < buttons.length; j++) {
+      if (isFlowOwnedButton(buttons[j]) || isHiddenByFlow(buttons[j])) continue;
+      if (buttons[j].getAttribute && buttons[j].getAttribute('type') === 'submit') return buttons[j];
+    }
+    for (var k = buttons.length - 1; k >= 0; k--) {
+      if (isFlowOwnedButton(buttons[k]) || isHiddenByFlow(buttons[k])) continue;
+      return buttons[k];
+    }
+    return null;
   }
 
   // The Flow chip has its own "Parar" button: never mistake our own UI for
@@ -398,7 +420,12 @@
     // point: the same pill, same style, sitting before the mic / send button.
     '.muse-attach-btn.is-own-slot{margin-right:6px}',
     // Primary menu and sub-menus share one surface.
-    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#383838cc;border:1px solid rgba(255,255,255,.14);border-radius:14px;box-shadow:0 8px 40px rgba(0,0,0,.12);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);color:#ffffff;font:14px/1.45 Optimistic,system-ui,sans-serif;overflow-x:hidden;overflow-y:auto;max-height:min(70vh,520px);padding:6px}',
+    '.muse-menu{position:absolute;z-index:2147483647;width:300px;max-width:92vw;background:#383838cc;border:1px solid rgba(255,255,255,.14);border-radius:14px;box-shadow:0 8px 40px rgba(0,0,0,.12);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);color:#ffffff;font:14px/1.45 Optimistic,system-ui,sans-serif;overflow-x:hidden;overflow-y:auto;max-height:min(70vh,520px);padding:6px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}',
+    // Long sub-panes scroll: keep the scrollbar on the dark surface (Chromium
+    // otherwise draws a light default one, seen live in a short window).
+    '.muse-menu::-webkit-scrollbar{width:8px}',
+    '.muse-menu::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:8px}',
+    '.muse-menu::-webkit-scrollbar-track{background:transparent}',
     '.muse-menu.is-sub{width:320px}',
     '.muse-menu.is-editor{width:360px}',
     '.muse-menu-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 10px;cursor:pointer;color:#ffffff}',
