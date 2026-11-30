@@ -19,7 +19,7 @@ function fakeSpawn(exitCode, calls) {
 test('zenity OK approves, cancel and timeout deny', async () => {
   for (const [code, expected] of [[0, true], [1, false], [5, false]]) {
     const calls = [];
-    const approve = createZenityApprover({ spawnImpl: fakeSpawn(code, calls), env: { DISPLAY: ':0' }, logger: quiet });
+    const approve = createZenityApprover({ spawnImpl: fakeSpawn(code, calls), env: { DISPLAY: ':0' }, logger: quiet, keyboardFree: false });
     assert.equal(await approve({ command_id: 'shell.exec', params: { command: 'echo hi' } }), expected);
     assert.equal(calls[0].command, 'zenity');
     assert.ok(calls[0].args.includes('--no-markup'));

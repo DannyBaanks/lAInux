@@ -24,35 +24,77 @@ const { createZenityChannel, describe, preview, TURN_BUTTON } = require('./appro
 
 // Structured payload for the styled dialog. describe() keeps serving the
 // flat zenity text; this one splits the same request into the fields the
-// dialog renders: a scrollable detail block, a folder line and a fingerprint.
+// dialog renders as the app's own approval card: a question line, one row
+// per detail (Acción / Carpeta / Archivo / Destino / Huella) and a scrollable
+// block with the command or the content.
+const ACTION_LABELS = {
+  'shell.exec': 'Ejecutar un comando',
+  'files.write': 'Escribir un archivo',
+  'files.mkdir': 'Crear una carpeta',
+  'workspace.files.read': 'Leer un archivo',
+  'workspace.files.list': 'Listar una carpeta',
+  'workspace.files.search': 'Buscar en archivos',
+  'node.system.which': 'Buscar un programa en el PATH',
+  'isymcp.hub_discover': 'Explorar el hub de IsyMCP',
+  'isymcp.hub_describe': 'Leer una herramienta de IsyMCP',
+  'isymcp.hub_execute': 'Ejecutar una herramienta de IsyMCP',
+  'isymcp.agentspipeline': 'Orquestar agentes con IsyMCP',
+};
+
 function payloadFor(request, timeoutMs) {
   const { title } = describe(request);
   const params = request.params || {};
+  const actionId = request.action_id ?? request.actionId;
+  const label = ACTION_LABELS[request.command_id] || ACTION_LABELS[actionId]
+    || request.command_id || actionId || 'Acción';
+  const rows = [{ label: 'Acción', value: label }];
   let kind = 'other';
   let detail = '';
   let folder = '';
+  let question = '¿Permitir a Muse realizar esta acción?';
   if (request.command_id === 'shell.exec') {
     kind = 'shell';
+    question = '¿Permitir a Muse ejecutar este comando?';
     detail = preview(params.command);
     folder = params.cwd ?? '~';
+    rows.push({ label: 'Carpeta', value: folder });
   } else if (request.command_id === 'files.write') {
     kind = 'write';
+    question = '¿Permitir a Muse escribir este archivo?';
     const content = String(params.content ?? '');
-    detail = `Archivo: ${params.path}\nTamaño: ${Buffer.byteLength(content)} bytes (si existe, se sobrescribe)\n\nContenido:\n${preview(content)}`;
+    detail = preview(content);
     folder = params.path ? path.dirname(params.path) : '';
+    rows.push({ label: 'Archivo', value: params.path ?? '' });
+    rows.push({ label: 'Tamaño', value: `${Buffer.byteLength(content)} bytes (si existe, se sobrescribe)` });
   } else if (request.command_id === 'files.mkdir') {
     kind = 'mkdir';
-    detail = `Carpeta: ${params.path}${params.create_intermediates ? '\n(también crea las carpetas padre que falten)' : ''}`;
+    question = '¿Permitir a Muse crear esta carpeta?';
+    detail = params.create_intermediates ? 'También crea las carpetas padre que falten.' : '';
     folder = params.path ?? '';
+    rows.push({ label: 'Carpeta', value: folder });
+  } else if (actionId === 'connector.isymcp') {
+    kind = 'isymcp';
+    question = '¿Permitir a Muse usar IsyMCP?';
+    detail = preview(JSON.stringify(params, null, 2));
+    rows.push({ label: 'Destino', value: request.target || 'isymcp' });
+  } else if (['workspace.files.list', 'workspace.files.read', 'workspace.files.search', 'node.system.which'].includes(actionId)) {
+    kind = 'read';
+    question = '¿Permitir a Muse leer fuera de tus carpetas?';
+    rows.push({ label: 'Objetivo', value: request.target || '' });
   } else {
     detail = preview(JSON.stringify(params, null, 2));
+    if (request.target) rows.push({ label: 'Objetivo', value: request.target });
   }
+  if (request.digest) rows.push({ label: 'Huella', value: request.digest.slice(0, 12) });
   return {
     title,
+    question,
+    action: label,
     kind,
     detail,
     folder,
     digest: request.digest ? request.digest.slice(0, 12) : null,
+    rows,
     turnOffered: Boolean(request.turnOffered),
     timeoutMs,
   };

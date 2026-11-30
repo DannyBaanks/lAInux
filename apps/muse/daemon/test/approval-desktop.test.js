@@ -25,7 +25,7 @@ function fakeZenity(answer) {
   };
 }
 
-test('payloadFor: shell.exec lleva comando, carpeta y huella corta', () => {
+test('payloadFor: shell.exec lleva comando, carpeta, filas y huella corta', () => {
   const p = payloadFor({ command_id: 'shell.exec', params: { command: 'echo hola', cwd: '' + HOME + '' }, digest: 'abcdef0123456789', turnOffered: false }, 110000);
   assert.equal(p.kind, 'shell');
   assert.ok(p.detail.includes('echo hola'));
@@ -33,19 +33,31 @@ test('payloadFor: shell.exec lleva comando, carpeta y huella corta', () => {
   assert.equal(p.digest, 'abcdef012345');
   assert.equal(p.turnOffered, false);
   assert.equal(p.timeoutMs, 110000);
+  assert.equal(p.question, '¿Permitir a Muse ejecutar este comando?');
+  assert.deepEqual(p.rows[0], { label: 'Acción', value: 'Ejecutar un comando' });
+  assert.ok(p.rows.some((r) => r.label === 'Carpeta' && r.value === HOME));
+  assert.ok(p.rows.some((r) => r.label === 'Huella' && r.value === 'abcdef012345'));
 });
 
-test('payloadFor: files.write lleva archivo, tamaño y contenido; mkdir lleva la ruta', () => {
+test('payloadFor: files.write lleva archivo y tamaño en filas, contenido en el detalle; mkdir la ruta', () => {
   const p = payloadFor({ command_id: 'files.write', params: { path: '/tmp/a.txt', content: 'hola' }, digest: 'ff'.repeat(32) }, 110000);
   assert.equal(p.kind, 'write');
-  assert.ok(p.detail.includes('/tmp/a.txt'));
-  assert.ok(p.detail.includes('4 bytes'));
   assert.ok(p.detail.includes('hola'));
   assert.equal(p.folder, '/tmp');
+  assert.ok(p.rows.some((r) => r.label === 'Archivo' && r.value === '/tmp/a.txt'));
+  assert.ok(p.rows.some((r) => r.label === 'Tamaño' && r.value.includes('4 bytes')));
   const m = payloadFor({ command_id: 'files.mkdir', params: { path: '/tmp/nueva', create_intermediates: true } }, 110000);
   assert.equal(m.kind, 'mkdir');
-  assert.ok(m.detail.includes('/tmp/nueva'));
   assert.ok(m.detail.includes('padre'));
+  assert.ok(m.rows.some((r) => r.label === 'Carpeta' && r.value === '/tmp/nueva'));
+});
+
+test('payloadFor: IsyMCP lleva la acción y el destino, con los argumentos en el detalle', () => {
+  const p = payloadFor({ command_id: 'isymcp.hub_execute', action_id: 'connector.isymcp', target: 'isymcp:rea', params: { server: 'rea', tool: 'open_binary', arguments: { path: '/x' } }, digest: 'ab'.repeat(32) }, 110000);
+  assert.equal(p.kind, 'isymcp');
+  assert.deepEqual(p.rows[0], { label: 'Acción', value: 'Ejecutar una herramienta de IsyMCP' });
+  assert.ok(p.rows.some((r) => r.label === 'Destino' && r.value === 'isymcp:rea'));
+  assert.ok(p.detail.includes('open_binary'));
 });
 
 test('el canal pregunta al shell con approval.ask y devuelve su respuesta', async () => {

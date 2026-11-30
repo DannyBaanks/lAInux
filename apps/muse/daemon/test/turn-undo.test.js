@@ -13,12 +13,19 @@ const { EventEmitter } = require('node:events');
 const { createZenityChannel } = require('../lib/approval');
 const { TurnApproval, CONSENT_REASON } = require('../lib/turn-approval');
 const { UndoLog, planFor } = require('../lib/undo-log');
-const { createCommandRegistry } = require('../lib/commands');
+const { createCommandRegistry, OWNERS } = require('../lib/commands');
+const { ActionRequest } = require('../lib/security');
 const { WorkspaceAuthority } = require('../lib/workspace-authority');
 const { ReceiptLog } = require('../lib/receipts');
 
 const quiet = { log() {}, error() {} };
 const canary = (dir) => path.join(dir, `canary-${crypto.randomBytes(6).toString('hex')}.txt`);
+
+// The authority only evaluates ActionRequest instances (the registry builds
+// one per invoke); these helpers keep the assertions honest.
+function request(w, actionId, target, parameters = {}) {
+  return new ActionRequest({ workspaceRoot: w.authority.root, executionOwner: OWNERS[actionId], actionId, target, parameters });
+}
 
 function world(context, { approveImpl = async () => false, withTurn = true, withUndo = true } = {}) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'muse-turn-')));
@@ -152,31 +159,25 @@ test('turn: once active, covered requests pass without asking, renew the window 
   assert.equal(w.turn.status().actions, 2);
 });
 
-test('turn never widens a grant: outside the granted folder, without a grant, or for reads, it still asks (and offers no button)', async (context) => {
+test('turn answers consent outside the grant too: writes, shell and reads pass; the sentinel still denies', async (context) => {
   const w = world(context);
   const dir = path.join(w.root, 'Documents');
   w.authority.setGrant('workspace.files.write', { enabled: true, pathPrefixes: [dir] });
   w.turn.enable('desktop');
+  // Outside the granted folder ("outside granted paths" consent): the turn
+  // the operator already approved answers it — no dialog, effect happens.
   const outside = path.join(w.root, 'Private', 'x.txt');
   const result = await w.registry.invoke('files.write', { path: outside, content: 'nope' });
-  assert.equal(result.ok, false);
-  // A grant exists for Documents only: outside it the authority says
-  // "outside granted paths". That is a one-off consent the operator may still
-  // give by hand, so the dialog appears, but the turn button is NEVER offered
-  // there: a turn never widens a grant.
-  assert.equal(w.asked.length, 1, 'outside the grant the operator is still asked once');
-  assert.equal(w.asked[0].turnOffered, false, 'and the turn button is not offered');
-  assert.equal(fs.existsSync(outside), false, 'nothing was written: the test approver says no');
-  assert.equal(w.turn.wouldCover({ actionId: 'workspace.files.write', target: outside, parameters: {} }, w.authority), false);
-  // shell with no grant at all: the active turn does not cover it, and the
-  // dialog is offered without the turn button.
-  w.asked.length = 0;
+  assert.equal(result.ok, true);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'nope');
+  assert.equal(w.asked.length, 0, 'the turn answered; no dialog');
+  // Shell with no grant at all: same consent reason, same answer.
   const shell = await w.registry.invoke('shell.exec', { command: 'echo x', cwd: dir });
-  assert.equal(shell.ok, false);
-  assert.equal(w.asked.length, 1, 'no shell grant => the operator is asked');
-  assert.equal(w.asked[0].turnOffered, false, 'and the turn button is not offered');
-  // reads are never part of a turn
-  assert.equal(w.turn.wouldCover({ actionId: 'workspace.files.read', target: dir }, w.authority), false);
+  assert.equal(shell.ok, true);
+  assert.equal(w.asked.length, 0);
+  // Reads and the IsyMCP connector (what sub-agents hammer) are covered.
+  assert.equal(w.turn.wouldCover(request(w, 'workspace.files.read', path.join(dir, 'a.txt')), w.authority), true);
+  assert.equal(w.turn.wouldCover(request(w, 'connector.isymcp', 'isymcp:hub', {}), w.authority), true);
 });
 
 test('turn: when active, the dialog never offers the button again; an expired turn asks again', async (context) => {
@@ -198,12 +199,15 @@ test('turn: when active, the dialog never offers the button again; an expired tu
   assert.equal(registry.gate.turnOffered({ actionId: 'workspace.files.write', target: path.join(dir, 'e.txt'), parameters: {} }), false);
 });
 
-test('turn: credentials and the authority state are never covered, even inside a broad grant', (context) => {
+test('turn: credentials and the authority state are never covered, even inside a broad grant', async (context) => {
   const w = world(context);
   w.turn.enable('desktop');
   for (const target of [path.join(w.root, '.ssh', 'id_ed25519'), path.join(w.state, 'policy.json')]) {
-    assert.equal(w.turn.wouldCover({ actionId: 'workspace.files.write', target }, w.authority), false, target);
+    const result = await w.registry.invoke('files.write', { path: target, content: 'x' });
+    assert.equal(result.ok, false, target);
+    assert.equal(result.error_code, 'permission_denied', target);
   }
+  assert.equal(w.asked.length, 0, 'the sentinel denied before asking — the turn never saw these');
 });
 
 // ---- Undo log --------------------------------------------------------------

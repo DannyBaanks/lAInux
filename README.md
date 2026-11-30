@@ -14,7 +14,7 @@ confirmation dialog before anything changes.
 
 - 🔐 **Native protocol, no emulation:** `Noise_XX_25519_AESGCM_SHA256` over WebSocket, streaming RPC, chunked framing, `client.register_capabilities` + `client.invoke`, written from scratch in Node 24.
 - 🖥️ **Shows up as a real device:** your machine appears in Muse → Settings → Devices as `<hostname> (Linux)`.
-- ✅ **Fail-closed approvals:** `files.write`, `files.mkdir` and `shell.exec` open a `zenity` dialog. **Rechazar** is the default button, and a timeout, a closed dialog or no display all mean no.
+- ✅ **Fail-closed approvals:** writes, shell commands and IsyMCP tool calls open a desktop dialog rendered by the Muse shell — the app's own dark card (question, one row per detail, the command/content preview). Mouse-only and deny by default; timeout, a closed dialog, no display or a shell that cannot answer all mean no. **Aprobar todo este turno** answers consent for the burst (reads, writes/shell inside `$HOME`, IsyMCP) while the sentinel still denies credentials and anything outside `$HOME`.
 - ♻️ **Always on:** a `systemd --user` service that reconnects by itself, plus a desktop shell with its own dock icon.
 - 🧾 **Verified live:** Muse listed a Linux folder, quoted a file word for word, created a folder, wrote a file and ran a shell command, each approved in the dialog; a rejected command came back as `permission_denied` and did nothing. Evidence: [`apps/muse/docs/evidence/`](apps/muse/docs/evidence/).
 
@@ -37,7 +37,7 @@ other vendor byte is ever committed (`tests/test_manus_recipe.sh` checks it).
 
 | App | Upstream input (you supply / we fetch) | How it runs on Linux | Recipe |
 |---|---|---|---|
-| ⭐ **Muse (Meta)** | macOS `.dmg` (you supply it; used only as a pinned icon/RE reference) | Pinned Electron 43 shell for `muse.ai` + native Node 24 computer node (`muse-node`) with `zenity` approvals | [`apps/muse`](apps/muse/README.md) |
+| ⭐ **Muse (Meta)** | macOS `.dmg` (you supply it; used only as a pinned icon/RE reference) | Pinned Electron 43 shell for `muse.ai` + native Node 24 computer node (`muse-node`) with a desktop approval dialog styled like the app | [`apps/muse`](apps/muse/README.md) |
 | **Qwen Desktop** | NSIS `.exe` from `download.qwen.ai` | Linux Electron 35 + patched `app.asar`, MCP via host `bun`/`uv` | [`apps/qwen`](apps/qwen/transmute.sh) → `qwen-transmute.sh` |
 | **Manus Desktop** | Microsoft Store `.Msixbundle` (you supply it) | Linux Electron 43 + untouched `app.asar`; Windows-only companions re-hosted by [WINS](#wins-dependency) | [`apps/manus`](apps/manus/README.md) |
 

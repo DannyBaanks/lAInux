@@ -12,13 +12,14 @@
 //   3. IsySentinel aggregates Authority + checks: ALLOW or DENY.
 //   4. Receipts: DENY, or EXECUTE now and RETURN after the owner acted.
 //
-// Turn approval ("Aprobar todo este turno") is wired exactly like Flow:
-// when the operator approved the turn and this request sits inside a folder
-// that is already granted (turn-approval.covers runs the same authority
-// evaluation and only accepts "fresh request-bound approval is required"),
-// the gate supplies the missing consent without a dialog. The dialog offers
-// the turn button only when the turn could cover the request; a request
-// outside every grant never sees it.
+// Turn approval ("Aprobar todo este turno") answers the consent question for
+// any request the sentinel would otherwise allow: reads outside the granted
+// folders, writes/shell where no grant exists, and the IsyMCP connector —
+// the burst the operator just approved. Credential paths, the authority
+// state and anything outside $HOME are denied by the precheck before the
+// operator is asked, so a turn never widens what the sentinel protects.
+// The dialog offers the turn button only when the turn could cover the
+// request (any consent reason, no active turn yet).
 //
 // The model requests; the gate decides; the owner executes; the operator
 // keeps authority. Nothing here can create or widen a grant.
@@ -89,14 +90,15 @@ class ActionGate {
     return this.flowIsTotal() ? TOTAL_FLOW_REASONS.has(decision.reason) : decision.reason === FLOW_REASON;
   }
 
-  // True when an ACTIVE turn covers this exact request (granted folder,
-  // only consent missing). Never widens a grant.
+  // True when an ACTIVE turn covers this exact request (any consent reason;
+  // the sentinel already vetted credentials/boundary/owner in the precheck).
   turnCovers(request) {
     try { return Boolean(this.turn?.covers(request, this.authority)); } catch { return false; }
   }
 
   // The dialog offers "Aprobar todo este turno" only when the turn could
-  // cover this request once approved, and no turn is active right now.
+  // cover this request once approved (any consent reason) and no turn is
+  // active right now.
   turnOffered(request) {
     if (!this.turn) return false;
     let active = true;
@@ -141,8 +143,10 @@ class ActionGate {
           // request (credential paths and the boundary are denied above), so
           // this supplies consent, not new reach.
           answer = { approved: true, channel: 'flow', scope: 'once' };
-        } else if (decision.reason === FLOW_REASON && this.turnCovers(request)) {
-          // Active turn: the operator already said yes for this burst.
+        } else if (this.turnCovers(request)) {
+          // Active turn: the operator already said yes for this burst. The
+          // precheck above and the sentinel below still deny credentials,
+          // the boundary and the wrong owner.
           answer = { approved: true, channel: 'turn', scope: 'once' };
           try { this.turn.touch(); } catch {}
         } else {

@@ -35,7 +35,7 @@ function activateWindow(id) {
   catch { return false; }
 }
 
-// data: { title, detail, folder?, digest?, turnOffered, timeoutMs }
+// data: { title, question?, action?, rows?, detail?, folder?, digest?, turnOffered, timeoutMs }
 // Resolves { approved: true, scope: 'once' | 'turn' } or
 // { approved: false, reason: 'timeout' | 'closed' | 'cancelled' | 'load-failed' }.
 function showApprovalDialog(parent, data, { timeoutMs = 110000, signal } = {}) {
@@ -50,7 +50,7 @@ function showApprovalDialog(parent, data, { timeoutMs = 110000, signal } = {}) {
     const previous = activeWindowId();
     const win = new BrowserWindow({
       width: 620,
-      height: 560,
+      height: 420,
       resizable: false,
       minimizable: false,
       maximizable: false,
@@ -59,7 +59,7 @@ function showApprovalDialog(parent, data, { timeoutMs = 110000, signal } = {}) {
       skipTaskbar: true,
       show: false,
       title: data.title || 'Muse pide permiso',
-      backgroundColor: '#0b0b0f',
+      backgroundColor: '#121216',
       parent: parent || undefined,
       webPreferences: {
         preload: PRELOAD,
@@ -76,15 +76,28 @@ function showApprovalDialog(parent, data, { timeoutMs = 110000, signal } = {}) {
       else if (kind === 'timeout') done({ approved: false, reason: 'timeout' });
       else done({ approved: false, scope: 'once' });
     };
+    // The page reports its content height right after rendering: size the
+    // window to it (clamped) so the card never floats in an empty box.
+    const onHeight = (_event, value) => {
+      if (settled || !Number.isFinite(Number(value))) return;
+      try {
+        win.setContentSize(620, Math.max(300, Math.min(780, Math.ceil(Number(value)) + 20)));
+        win.center();
+      } catch { /* window already gone */ }
+    };
     const onClosed = () => done({ approved: false, reason: 'closed' });
     const onAbort = () => done({ approved: false, reason: 'cancelled' });
+    let reveal = null;
     function cleanup() {
       clearTimeout(timer);
       ipcMain.removeListener('muse-approval-answer', onAnswer);
+      ipcMain.removeListener('muse-approval-height', onHeight);
+      if (reveal) ipcMain.removeListener('muse-approval-height', reveal);
       if (signal) signal.removeEventListener('abort', onAbort);
       try { if (!win.isDestroyed()) win.destroy(); } catch { /* already gone */ }
     }
     ipcMain.on('muse-approval-answer', onAnswer);
+    ipcMain.on('muse-approval-height', onHeight);
     win.on('closed', onClosed);
     if (signal) {
       if (signal.aborted) { done({ approved: false, reason: 'cancelled' }); return; }
@@ -93,10 +106,17 @@ function showApprovalDialog(parent, data, { timeoutMs = 110000, signal } = {}) {
     win.loadFile(DIALOG_HTML).catch(() => done({ approved: false, reason: 'load-failed' }));
     win.webContents.once('did-finish-load', () => {
       win.webContents.send('muse-approval-data', { ...data, timeoutMs });
-      win.show();
-      win.focus();
-      // Mouse-only: hand the keyboard back to the operator's window.
-      if (previous) { try { activateWindow(previous); } catch { /* best effort */ } }
+      // Reveal once the page has reported its height (or shortly after, if
+      // that message never comes) so the first paint is already well sized.
+      reveal = () => {
+        if (settled) return;
+        ipcMain.removeListener('muse-approval-height', reveal);
+        try { win.show(); win.focus(); } catch { return; }
+        // Mouse-only: hand the keyboard back to the operator's window.
+        if (previous) { try { activateWindow(previous); } catch { /* best effort */ } }
+      };
+      ipcMain.on('muse-approval-height', reveal);
+      setTimeout(() => { if (reveal) reveal(); }, 400);
     });
   });
 }

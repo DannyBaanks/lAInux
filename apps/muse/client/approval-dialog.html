@@ -4,35 +4,41 @@
 <meta charset="utf-8">
 <title>Muse — aprobación</title>
 <style>
-  /* Mismo lenguaje visual que el picker de Flow: fondo oscuro de la app,
-     acento verde neón del Malbolgato. Sin recursos externos. */
+  /* Misma tarjeta que la aprobación nativa de la app (Imagen de referencia:
+     pregunta + filas Acción/Cuenta/… + Permitir/Denegar), con la paleta oscura
+     y el violeta de Muse. Sin recursos externos. */
   :root {
-    --bg: #0b0b0f; --panel: #121218; --border: #26262e;
-    --text: #f2f2f5; --muted: #9a9aa5; --accent: #39ff88;
-    --accent-dim: rgba(57,255,136, .14); --danger: #ff5c5c;
+    --bg: #121216; --panel: #1a1a21; --panel-2: #23232c; --border: #2b2b35;
+    --text: #f2f2f6; --muted: #9b9ba6; --accent: #8b7bff;
+    --accent-dim: rgba(139,123,255,.15); --mono: #d9d4ff;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
-  body { padding: 20px 22px 18px; font: 14px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; user-select: none; }
-  .dlg { max-width: 576px; margin: 0 auto; }
+  body { padding: 18px 20px 16px; font: 14px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; user-select: none; }
+  .dlg { max-width: 620px; margin: 0 auto; }
   .head { display: flex; gap: 12px; align-items: flex-start; }
-  .mark { flex: 0 0 36px; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-dim); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; }
-  h1 { font-size: 17px; line-height: 1.35; margin: 2px 0 0; font-weight: 650; }
-  .sub { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
-  .cmd { margin: 16px 0 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; max-height: 220px; overflow: auto; }
-  .cmd pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.6 ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace; color: #d8ffe9; user-select: text; }
-  .meta { margin: 12px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.7; word-break: break-word; }
-  .meta b { color: #c9c9d2; font-weight: 600; }
-  .turn-note { margin: 12px 0 0; padding: 10px 12px; border: 1px solid rgba(57,255,136, .35); background: var(--accent-dim); border-radius: 10px; color: #c8f7db; font-size: 13px; }
-  .foot { display: flex; gap: 10px; margin-top: 18px; }
-  .foot button { flex: 1; border: 0; border-radius: 10px; padding: 13px 10px; font: 600 14px/1.2 inherit; font-family: inherit; cursor: pointer; }
-  #btn-deny { background: #1e1e26; color: var(--text); border: 1px solid var(--border); }
-  #btn-deny:hover { background: #26262f; }
-  #btn-allow { background: var(--accent); color: #04140a; }
-  #btn-allow:hover { filter: brightness(1.08); }
-  #btn-turn { display: block; width: 100%; margin-top: 10px; padding: 12px 10px; border-radius: 10px; background: transparent; color: var(--accent); border: 1px solid rgba(57,255,136, .5); font: 600 13.5px/1.2 inherit; font-family: inherit; cursor: pointer; }
+  .mark { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; background: var(--accent-dim); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; }
+  h1 { font-size: 16.5px; line-height: 1.35; margin: 2px 0 0; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+  .question { margin: 14px 0 0; font-size: 14.5px; font-weight: 600; }
+  .card { margin: 8px 0 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .row { display: flex; gap: 14px; padding: 9px 14px; border-bottom: 1px solid rgba(255,255,255,.05); font-size: 12.5px; line-height: 1.5; }
+  .row:last-child { border-bottom: 0; }
+  .row .lbl { flex: 0 0 104px; color: var(--muted); }
+  .row .val { flex: 1; color: #e9e9ef; word-break: break-word; user-select: text; }
+  .code { border-top: 1px solid var(--border); background: #14141a; padding: 11px 14px; max-height: 210px; overflow: auto; }
+  .code pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.6 ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace; color: var(--mono); user-select: text; }
+  .turn-note { margin: 12px 0 0; padding: 10px 12px; border: 1px solid rgba(139,123,255,.4); background: var(--accent-dim); border-radius: 10px; color: #d9d3ff; font-size: 12.5px; line-height: 1.5; }
+  .foot { display: flex; gap: 10px; margin-top: 16px; }
+  .foot button { flex: 1; border: 0; border-radius: 10px; padding: 12px 10px; font: 600 14px/1.2 inherit; font-family: inherit; cursor: pointer; }
+  #btn-deny { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  #btn-deny:hover { background: #2b2b35; }
+  #btn-allow { background: var(--accent); color: #fff; }
+  #btn-allow:hover { filter: brightness(1.1); }
+  #btn-turn { display: block; width: 100%; margin-top: 10px; padding: 11px 10px; border-radius: 10px; background: transparent; color: var(--accent); border: 1px solid rgba(139,123,255,.55); font: 600 13.5px/1.2 inherit; font-family: inherit; cursor: pointer; }
   #btn-turn:hover { background: var(--accent-dim); }
-  .count { text-align: center; color: var(--muted); font-size: 12px; margin-top: 12px; }
+  .count { text-align: center; color: var(--muted); font-size: 12px; margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -44,11 +50,14 @@
         <p class="sub">Revisa antes de permitir. Nada se ejecuta sin tu clic.</p>
       </div>
     </div>
-    <div class="cmd"><pre id="dlg-command"></pre></div>
-    <div class="meta" id="dlg-meta"></div>
+    <p class="question" id="dlg-question">¿Permitir a Muse realizar esta acción?</p>
+    <div class="card">
+      <div id="dlg-rows"></div>
+      <div class="code" id="dlg-codebox" hidden><pre id="dlg-command"></pre></div>
+    </div>
     <div class="turn-note" id="dlg-turn" hidden></div>
     <div class="foot">
-      <button id="btn-deny" type="button" tabindex="-1">Rechazar</button>
+      <button id="btn-deny" type="button" tabindex="-1">Denegar</button>
       <button id="btn-allow" type="button" tabindex="-1">Permitir</button>
     </div>
     <button id="btn-turn" type="button" tabindex="-1" hidden>Aprobar todo este turno</button>
@@ -57,8 +66,6 @@
 <script>
   // Solo ratón, como quedó acordado: el teclado no hace nada en este diálogo.
   // Ni Enter/Space/Espacio aprueban, ni Escape niega: solo un clic real responde.
-  // (El proceso principal además devuelve el foco a tu ventana con xdotool,
-  // igual que hacía ask-dialog.js con zenity.)
   window.addEventListener('keydown', function (e) { e.preventDefault(); e.stopPropagation(); }, true);
   window.addEventListener('keypress', function (e) { e.preventDefault(); e.stopPropagation(); }, true);
   window.addEventListener('keyup', function (e) { e.preventDefault(); e.stopPropagation(); }, true);
@@ -81,18 +88,31 @@
   el('btn-allow').addEventListener('click', function () { answer('allow'); });
   el('btn-turn').addEventListener('click', function () { answer('turn'); });
 
-  // El proceso principal llama a esto con los datos del diálogo.
+  function renderRows(data) {
+    var rows = Array.isArray(data.rows) ? data.rows.slice() : [];
+    if (!rows.length) {
+      if (data.action) rows.push({ label: 'Acción', value: data.action });
+      if (data.folder) rows.push({ label: 'Carpeta', value: data.folder });
+      if (data.digest) rows.push({ label: 'Huella', value: data.digest });
+    }
+    el('dlg-rows').innerHTML = rows.map(function (r) {
+      return '<div class="row"><div class="lbl">' + escapeHtml(r.label) + '</div><div class="val">' + escapeHtml(r.value) + '</div></div>';
+    }).join('');
+  }
+
+  // El proceso principal entrega los datos por el puente del preload. Sin
+  // contextIsolation no se puede tocar el global desde el preload: onData
+  // registra el callback y aquí se pinta.
   window.museApprovalSetData = function (data) {
     data = data || {};
     el('dlg-title').textContent = data.title || 'Muse pide permiso';
-    el('dlg-command').textContent = data.detail || '';
-    var meta = [];
-    if (data.folder) meta.push('<b>Carpeta:</b> ' + escapeHtml(data.folder));
-    if (data.digest) meta.push('<b>Huella:</b> ' + escapeHtml(data.digest));
-    el('dlg-meta').innerHTML = meta.join('<br>');
+    el('dlg-question').textContent = data.question || '¿Permitir a Muse realizar esta acción?';
+    renderRows(data);
+    if (data.detail) { el('dlg-command').textContent = data.detail; el('dlg-codebox').hidden = false; }
+    else { el('dlg-codebox').hidden = true; }
     if (data.turnOffered) {
       var t = el('dlg-turn'); t.hidden = false;
-      t.textContent = 'Aprobar todo este turno: las siguientes acciones de Muse en esta carpeta pasan sin preguntar durante 10 min (se apaga solo). Todo queda en el log: muse-node undo.';
+      t.textContent = 'Aprobar todo este turno: las siguientes acciones de Muse en esta sesión pasan sin preguntar durante 10 min (se apaga solo). Todo queda en el log: muse-node undo.';
       el('btn-turn').hidden = false;
     }
     remaining = Math.max(1, Math.ceil((data.timeoutMs || 110000) / 1000));
@@ -102,7 +122,17 @@
       if (remaining <= 0) { clearInterval(timer); timer = null; answer('timeout'); return; }
       renderCountdown();
     }, 1000);
+    // Deja que el proceso principal ajuste la ventana al contenido (sin huecos).
+    requestAnimationFrame(function () {
+      if (window.museApproval && window.museApproval.height) {
+        window.museApproval.height(Math.ceil(document.documentElement.scrollHeight));
+      }
+    });
   };
+
+  if (window.museApproval && window.museApproval.onData) {
+    window.museApproval.onData(function (data) { window.museApprovalSetData(data); });
+  }
 </script>
 </body>
 </html>

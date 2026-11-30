@@ -3,16 +3,19 @@
 // Turn approval: "approve everything for this turn".
 //
 // The operator taps it on the FIRST dialog of a burst of requests. From then
-// on, for a short window that renews every time Muse asks again, requests
-// that are ALREADY granted for the target folder (write/shell with
-// `muse-node grant write|shell <folder>`) pass without a dialog.
+// on, for a short window that renews every time Muse asks again, ANY request
+// whose only obstacle is consent passes without a dialog: reads outside the
+// granted folders, writes/shell wherever the sentinel allows, and the IsyMCP
+// connector. That is what the operator means by "stop asking for this turn" —
+// sub-agents read files and call IsyMCP constantly, and one dialog per call
+// was the bug this fixes.
 //
-// It never widens a grant. It answers only the consent question
-// ("fresh request-bound approval is required"): the authority decides that
-// the target is inside a granted folder, and the turn only supplies the
-// missing "yes". Outside granted folders, Flow and this mode both keep
-// asking. Credential and authority paths stay denied (SensitivePath).
-// Every action still leaves EXECUTE/RETURN receipts (approval: "turn").
+// It still never touches what ISySentinel denies on its own: credential
+// paths, the authority state directory, the Trash and anything outside $HOME
+// are denied in the precheck before the operator is ever asked, so an active
+// turn never gets the chance to answer them. Revoked/locked authority stays
+// denied too. Every action still leaves EXECUTE/RETURN receipts
+// (approval: "turn").
 //
 // Muse's invoke carries no turn id, so a "turn" is a quiet window: every
 // covered request restarts the clock. When Muse stops asking, it lapses.
@@ -21,11 +24,32 @@
 // of files.*; only the desktop dialog, the paired phone channel or the
 // terminal (`muse-node turn on|off`) can switch it on. A malformed file
 // means "off".
+//
+// Flow total (flow.js) and this mode are deliberately similar: both answer
+// consent for the same kind of burst. The difference is the lifetime — Flow
+// is a switch the operator leaves on, a turn is one approval that fades.
 
 const fs = require('node:fs');
 const path = require('node:path');
 
 const CONSENT_REASON = 'fresh request-bound approval is required';
+const CONSENT_REASONS = new Set([
+  'no explicit workspace grant',
+  'filesystem target is outside granted paths',
+  CONSENT_REASON,
+]);
+
+// Actions a turn may answer for. Anything not listed here keeps its own
+// rules — adding an entry is a deliberate act, not a side effect.
+const COVERED_ACTIONS = new Set([
+  'workspace.files.list',
+  'workspace.files.read',
+  'workspace.files.search',
+  'workspace.files.write',
+  'workspace.command.run',
+  'node.system.which',
+  'connector.isymcp',
+]);
 const DEFAULT_WINDOW_MS = 10 * 60 * 1000;
 const MAX_WINDOW_MS = 30 * 60 * 1000;
 const OPERATORS = new Set(['desktop', 'telegram', 'isytron-link', 'terminal']);
@@ -84,13 +108,14 @@ class TurnApproval {
 
   // True when `authority` would allow this exact request with nothing but a
   // "yes": same evaluation the gate performs, without any approval token.
-  // The request must sit inside a folder that is already granted; this only
-  // answers the consent question, it never widens a grant.
+  // ActionGate prechecks the sentinel before it ever asks, so a turn only
+  // supplies consent for requests the operator could already see; it never
+  // answers credential paths, the authority state or anything outside $HOME.
   wouldCover(request, authority) {
-    if (!['workspace.files.write', 'workspace.command.run'].includes(request.actionId)) return false;
+    if (!COVERED_ACTIONS.has(request.actionId)) return false;
     let decision;
     try { decision = authority.evaluate(request); } catch { return false; }
-    return !decision.allowed && decision.reason === CONSENT_REASON;
+    return !decision.allowed && CONSENT_REASONS.has(decision.reason);
   }
 
   // True when a turn is active AND it would cover this request.
@@ -100,4 +125,4 @@ class TurnApproval {
   }
 }
 
-module.exports = { TurnApproval, DEFAULT_WINDOW_MS, MAX_WINDOW_MS, CONSENT_REASON };
+module.exports = { TurnApproval, CONSENT_REASONS, COVERED_ACTIONS, DEFAULT_WINDOW_MS, MAX_WINDOW_MS, CONSENT_REASON };

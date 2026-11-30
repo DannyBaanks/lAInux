@@ -45,6 +45,12 @@ function describe({ command_id: commandId, params = {}, action_id: actionId, tar
       body: `Carpeta: ${params.path}${params.create_intermediates ? '\n(también crea las carpetas padre que falten)' : ''}`,
     };
   }
+  if (String(commandId || '').startsWith('isymcp.')) {
+    return {
+      title: 'Muse quiere usar IsyMCP',
+      body: `${commandId}\nDestino: ${target || 'isymcp'}\n\n${preview(JSON.stringify(params, null, 2))}`,
+    };
+  }
   return { title: 'Muse pide permiso', body: `${commandId}\n${preview(JSON.stringify(params, null, 2))}` };
 }
 
