@@ -2,7 +2,7 @@
 
 **Target:** WorkBuddy AI (Tencent), v5.11.7 build 525fde10, Windows x64 NSIS 3.11.
 **App identity:** `@genie/workbuddy-desktop` 5.11.7, author *Tencent Technology (Shenzhen)*, endpoints `workbuddy.ai` / `codebuddy.ai` / `copilot.tencent.com`. It is the WorkBuddy-branded build of **CodeBuddy**.
-**Status 2026-11-29: PARTIAL.** The shell boots on Linux and the main window renders; the agent CLI runs under Linux node. The app still warns *"Workbuddy failed to load a critical component"* because its credential bootstrap cannot produce key material (§ Open).
+**Status 2026-11-29: PARTIAL.** The shell boots on Linux, the main window renders, **sign-in works** (account, plan, credits all shown) and the agent CLI runs under Linux node. A turn still fails: the local agent sidecar is spawned and then killed because the credential bootstrap delivers no key material (§ The turn, traced).
 
 ## Recipe
 
@@ -67,11 +67,42 @@ Two separate things wear that label; the second one is the live blocker.
    established whether the keys are created at install time on Windows, at first
    sign-in, or through a device-bound store that has no Linux backend.
 
+## The turn, traced (2026-11-29 19:01, after signing in)
+
+`~/.workbuddy-ai/logs/daemon.log`, one conversation, in order:
+
+```
+[ConversationPool] pool:state-change-forward   idle -> working
+[conversation-runtime] launch-spec resolved    envCount=80 mcpCount=6 argsCount=27
+[conversation-hooks] prewarm activate failed   "prewarm IPC closed before response"
+[sidecar-manager] createSession                cwd=/home/danny/Development/ISyCo port=0
+[Sidecar] spawn details                        command=<staging>/workbuddy   (Electron as its own runtime)
+[Sidecar] [CredentialBootstrap] sidecar state  {symmetricAvailable:false, asymmetricMaterialAvailable:false}
+[Sidecar] [CredentialBootstrap] CBC delivery unavailable  {elapsedMs:128}
+[Sidecar] Killing session (pid=465778)         -> runtime exited {exitCode:0, signal:15}
+[conversation-hook] failed                     acquireLocalHttpRuntime
+[ConversationPool] working -> failed           -> "Task failed", UI: CONNECT_FAILED
+```
+
+So `CONNECT_FAILED` is not the network and not the model: the *local* agent runtime
+is started and immediately killed by its own credential handshake. `daemon.log`
+also shows `/v2/chat/busy` answering 404 (a status poll, harmless) and two custom
+MCP servers failing (`weixinpay` stdio probe: `bin/run-node` is a Windows binary;
+`inspiration-community`: HTTP 404).
+
+Key material is present but not accepted: `~/.workbuddy-ai/connectors/<uid>/.master.key`
+is exactly 32 bytes, created at 19:00:33 — i.e. **at sign-in**, after the failing
+bootstrap. The master-key store also uses a `connector-keys/` directory and a
+`.workbuddy-key-fallback` marker, and the harness rejects an at-rest key that is
+not exactly 32 bytes (`AT_REST_KEY_LENGTH_INVALID`); the asymmetric half needs a
+`userKey` plus a build-shipped `developerPublicKey` (RSA-3072 SPKI DER, error code
+`DEVELOPER_PUBLIC_KEY_INVALID`).
+
 ## Open
 
 | Gap | Evidence | Next step |
 |---|---|---|
-| Credential bootstrap (`invalid-key`) | `main.log` above; banner in the window | sign in on this machine and re-read the log: if the keys appear, it is a sign-in-time artefact; if not, map the key store in `@genie/agent-harness/cli/dist-server` (`missing-key`, `invalid-key`, `safe-storage`, `mode-mismatch` categories) |
+| Credential bootstrap (`invalid-key`) | **Signing in does not fix it**: `.master.key` exists (32 B, created at login) yet `symmetricAvailable`/`asymmetricMaterialAvailable` stay false and the sidecar is killed | read `CredentialMasterKeyStore` + the `developerPublicKey` validation in `@genie/agent-harness/cli/dist-server`; try `CODEBUDDY_CREDENTIALS_IN_MEMORY=1` (auth session kept in memory) to see whether the bootstrap line changes |
 | `slidep` | `[slidep] no slidep archive for linux-x64, skipping`; the build manifest hardcodes `darwin-arm64`, `darwin-x64`, `win32-x64` only | add a `linux-x64` entry + repack `vendor/slidep.tar.gz` (slidep is plain JS) |
 | Agent CLI natives | `cli/bin/native/win32-*/job-object.node`, `@lydell/node-pty-win32-x64`, `koffi/build/koffi/win32_x64`, `vendor/ripgrep/x64-win32/rg.exe`, `vendor/genie-trash/win32-x64.exe` | Linux siblings at matching versions (`@lydell/node-pty-linux-x64`, koffi linux, ripgrep linux) |
 | Agent sandbox | `cli/vendor/sandbox/5.11.4/*` = Tencent TSBX (`sandbox-cli.exe`, `tsbx*.dll`, `betterleaks.exe`) | Windows-only; needs a Linux sandbox (bwrap/landlock) or a no-sandbox fallback |
