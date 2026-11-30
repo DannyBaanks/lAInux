@@ -2,9 +2,9 @@
 
 **AI apps, but make them Linux.** 🐧
 
-Eight reproducible recipes for AI desktop applications that ship no official Linux build. Every recipe works **locally, on your machine**, from the vendor's own input — no repackaged binaries are distributed here.
+Nine reproducible recipes for AI desktop applications that ship no official Linux build. Every recipe works **locally, on your machine**, from the vendor's own input — no repackaged binaries are distributed here.
 
-*En español: ocho recetas para llevar clientes de IA a Linux sin redistribuir los binarios propietarios de sus fabricantes.*
+*En español: nueve recetas para llevar clientes de IA a Linux sin redistribuir los binarios propietarios de sus fabricantes.*
 
 ## The apps
 
@@ -18,6 +18,7 @@ Eight reproducible recipes for AI desktop applications that ship no official Lin
 | **Manus Desktop** | Microsoft Store `.Msixbundle` | Electron 43 + untouched `app.asar`; Windows companions re-hosted by WINS | Install and companion path documented; needs independent end-to-end evidence | [`apps/manus`](apps/manus/README.md) |
 | **Muse** (Meta) | macOS `Muse-14.1.dmg` (icon + RE reference) | Not Electron: hardened Electron shell for `muse.ai` **plus** a clean-room Node 24 Linux computer node (`Noise_XX_25519_AESGCM_SHA256`, streaming RPC, `zenity` approvals, `systemd --user`) | **Verified 2026-11-27** — device registered, files read/written, shell command approved and denied | [`apps/muse`](apps/muse/README.md) |
 | **Qwen Desktop** | NSIS `.exe` from `download.qwen.ai` | Electron 35 + patched `app.asar`; MCP through host `bun`/`uv` | Startup, desktop integration and MCP wiring documented; re-check current upstream release | [`apps/qwen`](apps/qwen/transmute.sh) → `qwen-transmute.sh` |
+| **WorkBuddy AI** (Tencent) | NSIS `.exe` from `workbuddy.ai` (you supply; no stable public URL) | Electron 37.10.3 + unpacked `app.asar`, Linux node 22.22.2 for the bundled `@genie/agent-cli` 2.176.0; the Windows at-rest credential backend reimplemented — build key material extracted at install time from the pinned payload (disposable patched exe + mini asar under Wine) and exposed to the stock Linux Electron through `main-shim.js` | **Verified 2026-11-30** — boots, signs in, completes real turns, dock icon. `slidep`, CLI natives and the TSBX sandbox are Windows-only | [`apps/workbuddy`](apps/workbuddy/README.md) |
 
 Feature-level status, known gaps and the evidence behind each row: [**Compatibility & evidence**](docs/COMPATIBILITY.md). A row in this table is a strategy, not an unconditional full-support claim.
 

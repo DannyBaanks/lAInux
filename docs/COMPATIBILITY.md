@@ -1,6 +1,6 @@
 # Compatibility and evidence
 
-**Snapshot:** 2026-11-27 · **seven recipes in the repository** · **not seven claims of complete feature parity**.
+**Snapshot:** 2026-11-30 · **nine recipes in the repository** · **not nine claims of complete feature parity**.
 
 This is a public status ledger for the recipes in `apps/`. A committed recipe, an offline test, a rendered desktop window and a full interactive workflow answer **different questions**. Do not collapse them into one "works 100%" number.
 
@@ -16,6 +16,7 @@ This is a public status ledger for the recipes in `apps/`. A committed recipe, a
 | **Doubao 豆包** | Pinned official package; vendor `biz.pak` UI on shared Dola/lAInux host | Extraction, version/hash ledger and install recipe are in the repository; offline recipe test exists | **Interactive authentication and end-to-end chat are not established by the published evidence**; Chinese phone/Douyin login may be necessary | [recipe](../apps/doubao/transmute.sh), [pins](../apps/doubao/pins.env), [offline test](../tests/test_doubao_recipe.sh) |
 | **Kimi + Kimi Work** | Original `app.asar` on matching Linux Electron 43; Kimi Work's daimon (JavaScript) assembled with Linux CPython 3.12, uv and jieba, run by Kimi's Electron as Node | On 2026-11-14 the owner signed in with Google (the app opens the default browser and receives the callback on 127.0.0.1), chatted in Chat, and Kimi Work's daimon reached `ready` with the Work home rendered | Kimi Claw (`gateway.asar`: Windows-only sharp/node-pty/canvas/sqlite-vec/koffi builds) and the Windows helpers `kimi-webbridge`, `kimi-slides`, `kimiim-cli`; the 8 `kimi-*.node` desktop addons (screen capture, OCR, global input…) are Windows builds; a Work task end to end is not yet recorded | [Kimi guide](../apps/kimi/README.md), [recipe](../apps/kimi/transmute.sh), [offline test](../tests/test_kimi_recipe.sh) |
 | **DeepSeek Harness** | Official NSIS installer extracted with Wine; original `app.asar` unpacked on Linux Electron 44.7.0, bundled `dsh` runtime run by Linux node 24.21.0, seven platform-native packages replaced at the payload's exact versions, `node-pty` compiled at build time from the payload's own N-API source, two edits in `lib/main.js` (platform allowlist, non-Windows default) | On 2026-11-29 the app boots on Linux, signs in with the owner's account, completes real turns (first measured: 12 s, 155 tok/s at 19.4K tokens) and the dock shows the vendor icon (`StartupWMClass=deepseek-ai-dsh-desktop`); `audit-natives.py` reports every required linux-x64 sibling present, and the node-pty binding loads under both node 24.22.2 and Electron 44.7's node (pty spawn + exit codes verified) | `@deepseek-ai/libreoffice-kit-linux-x64` returns 404, so Office conversion depends on the WASM fallback; the bundled CPython is the Windows build; the updater feed is win-x64 and stays inert | [guide](../apps/deepseek/README.md), [run log](../apps/deepseek/docs/RUN.md), [recipe](../apps/deepseek/transmute.sh), [native audit](../apps/deepseek/audit-natives.py) |
+| **WorkBuddy AI** | NSIS installer extracted with Wine; original `app.asar` unpacked on Linux Electron 37.10.3; bundled `@genie/agent-cli` 2.176.0 run by Linux node 22.22.2; the at-rest credential backend reimplemented — build key material extracted at install time from the pinned payload via a disposable patched exe + mini asar under Wine, then `main-shim.js` injects `electron.workbuddyStorage.loggerGet()` so the app creates a keyblob in the vendor's exact format | On 2026-11-30 the app boots on Linux, signs in with the owner's account and completes a real turn (32 s, session `completed`, cwd in a local repo); `CredentialBootstrap` reports `symmetricAvailable:true` / `wholeFileProtectionReady:true`, `acquireLocalHttpRuntime` completes, and the Linux keyblob is byte-compatible with the Windows one (verified by unwrapping both) | `slidep` has no linux-x64 entry; CLI natives (`node-pty`, `job-object`, `koffi`, `ripgrep`, `genie-trash`) are Windows builds; the TSBX sandbox is Windows-only; the Turing SDK device-token refresh is skipped on Linux (cosmetic); `/v2/chat/busy` 404 is a status probe | [guide](../apps/workbuddy/README.md), [recipe](../apps/workbuddy/transmute.sh), [unit tests](../tests/test_workbuddy_at_rest.py), [recipe test](../tests/test_workbuddy_recipe.sh) |
 
 ### Status interpretation
 
@@ -45,6 +46,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ./tests/test_gemini_recipe.sh
 ./tests/test_kimi_recipe.sh
 ./tests/test_manus_recipe.sh
+./tests/test_workbuddy_recipe.sh
 # Qwen: networked end-to-end pipeline (downloads upstream assets)
 ./test_e2e.sh
 ```
