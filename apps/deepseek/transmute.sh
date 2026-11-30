@@ -62,8 +62,10 @@ DeepSeek Harness (Linux port)
   Cache:    $APP_CACHE      Build: $BUILD      Install: $DEST
   Payload gate: DSH_ASAR_SHA256 (the installer itself is not pinnable — upstream
   serves different bytes for the same URL, see docs/RUN.md).
-  Known gaps: node-pty (no Linux prebuild, terminal feature) and Office conversion
-  (@deepseek-ai/libreoffice-kit ships no Linux engine; the kit falls back to WASM).
+  Known gaps: Office conversion (@deepseek-ai/libreoffice-kit ships no Linux
+  engine; the kit falls back to WASM). node-pty ships no Linux prebuild, so the
+  build compiles its N-API source from the payload (one binary serves both the
+  Electron main and the dsh node runtime).
 EOF
 }
 
@@ -241,6 +243,11 @@ cmd_build() {
         log_ok "native: ${spec##*|}"
     done
 
+    # 8b. node-pty: no Linux prebuild (darwin/win only), but the payload carries
+    #     the full N-API source. One build serves both runtimes: the dsh node
+    #     (abi 137) and Electron 44's node (abi 149 / napi 10).
+    build_node_pty "$stage" || log_warn "node-pty: compile failed — terminal feature stays off"
+
     # 9. the two shell patches (fail closed if upstream moved)
     patch_main_js "$stage/resources/app/lib/main.js"
 
@@ -258,7 +265,30 @@ cmd_build() {
     trap - EXIT
     rm -rf "$work"
     log_ok "build ready: $BUILD ($(du -sh "$BUILD" | cut -f1))"
-    log_warn "not swapped: node-pty (no Linux prebuild) — terminal feature stays off"
+    if [[ -f "$BUILD/resources/app/dsh/node_modules/node-pty/build/Release/pty.node" ]]; then
+        log_ok "node-pty: linux binding present (N-API)"
+    else
+        log_warn "not swapped: node-pty (no Linux prebuild and compile skipped/failed) — terminal feature stays off"
+    fi
+}
+
+build_node_pty() { # build_node_pty <stage>
+    local stage="$1"
+    local np="$stage/resources/app/dsh/node_modules/node-pty"
+    [[ -d "$np" ]] || { log_warn "node-pty: not present in the payload"; return 1; }
+    local dest="$np/build/Release/pty.node"
+    if [[ -f "$dest" ]]; then log_info "node-pty: already built"; return 0; fi
+    if compgen -G "$np/prebuilds/linux-*/pty.node" >/dev/null; then
+        log_info "node-pty: linux prebuild present"; return 0
+    fi
+    require_cmds make g++ python3 node npm || return 1
+    [[ -d "$stage/resources/app/dsh/node_modules/node-addon-api" ]] || {
+        log_err "node-pty: node-addon-api missing from the tree (binding.gyp needs it)"; return 1; }
+    log_info "node-pty: compiling the N-API binding from the payload source (first run downloads node headers)…"
+    ( cd "$np" && npx --yes node-gyp@11 rebuild ) >/dev/null 2>&1 || {
+        log_err "node-pty: node-gyp rebuild failed"; return 1; }
+    [[ -f "$dest" ]] || { log_err "node-pty: pty.node was not produced"; return 1; }
+    log_ok "node-pty: built $(stat -c%s "$dest") B (N-API)"
 }
 
 install_icons() { # install_icons <source.png>

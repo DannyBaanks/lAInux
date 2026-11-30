@@ -81,7 +81,7 @@ Native packages that ship Windows/macOS only, and the Linux sibling each needs:
 | `sherpa-onnx-win-x64` | `sherpa-onnx-linux-x64` | 1.13.8 |
 | `node-addon-require-builtin-win32-x64-msvc` | `node-addon-require-builtin-linux-x64-gnu` | 0.1.9 |
 | — | `@deepseek-ai/node-addon-system-linux-x64` | 0.1.2 (flock/landlock, loaded lazily) |
-| `node-pty` (darwin/win prebuilds only) | — | needs a build against Electron's ABI |
+| `node-pty` (darwin/win prebuilds only) | the payload's own N-API source, compiled at build time (`build/Release/pty.node`) | one binary serves node 24.22.2 (abi 137) and Electron 44.7's node (abi 149 / napi 10); verified with pty spawn + exit codes |
 | `@deepseek-ai/libreoffice-kit-win32-x64` | — | **404 upstream**; Office must fall back to WASM |
 | `office-kit/frame-forwarding` | — | darwin + win32 prebuilds only |
 

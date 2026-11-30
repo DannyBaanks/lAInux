@@ -159,7 +159,7 @@ category: `Development;Utility;` — a second main category only earns a hint).
 
 | Gap | Effect | Note |
 |---|---|---|
-| `node-pty` 1.2.0-beta.15 | no Linux prebuild in the tarball (darwin/win only) | needs a build against Electron's ABI |
+| ~~`node-pty` 1.2.0-beta.15~~ | ~~no Linux prebuild in the tarball (darwin/win only)~~ | **solved**: compiled from the payload's own N-API source at build time (`build/Release/pty.node`); verified under node 24.22.2 and Electron 44.7's node — pty spawn + exit codes |
 | `@deepseek-ai/libreoffice-kit-linux-x64` | **404 upstream** | Office conversion should fall back to WASM per the kit's design |
 | bundled CPython (Windows) | Office/document skills | replace with a Linux 3.12 of the same series |
 | `app-update.yml` → `feeds/win-x64/` | updater would fetch a Windows package | disable on Linux |

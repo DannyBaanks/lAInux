@@ -97,6 +97,19 @@ def main(argv):
         if lack:
             missing.extend((name, k) for k in lack)
 
+    # node-pty ships prebuilds for darwin/win only; on linux the binding must be
+    # compiled from the payload's own N-API source (build/Release/pty.node).
+    np = os.path.join(app_dir, "dsh", "node_modules", "node-pty")
+    if os.path.isdir(np):
+        binding = next((p for p in ("build/Release/pty.node", "build/Debug/pty.node",
+                                    f"prebuilds/{wanted}/pty.node")
+                        if os.path.isfile(os.path.join(np, p))), None)
+        if binding:
+            print(f"node-pty {wanted}: ok ({binding})")
+        else:
+            print(f"node-pty {wanted}: MISSING binding (build/Release/pty.node)")
+            missing.append(("node-pty", "pty.node"))
+
     print()
     if missing:
         print(f"{len(missing)} package(s) missing for {wanted}:")
